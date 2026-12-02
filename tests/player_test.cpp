@@ -8,12 +8,15 @@
 #include "comments/CommentsPanel.h"
 #include "library/Library.h"
 #include "media/Screenshot.h"
+#include "media/PlaybackCoordinator.h"
 #include "media/VideoSurface.h"
 #include "player/OverlaySlider.h"
 #include "player/PicturePanel.h"
 #include "player/PlayerOverlay.h"
+#include "player/EndScreen.h"
 #include "player/SeekBar.h"
 #include "settings/Settings.h"
+#include "settings/SettingsDialog.h"
 #include "sponsorblock/SponsorBlock.h"
 #include "sponsorblock/SponsorSkipper.h"
 #include "theme/FrameClock.h"
@@ -29,6 +32,7 @@
 #include <QAbstractScrollArea>
 #include <QAbstractTextDocumentLayout>
 #include <QApplication>
+#include <QCheckBox>
 #include <QDBusConnection>
 #include <QDBusInterface>
 #include <QDBusReply>
@@ -105,6 +109,7 @@ private Q_SLOTS:
     }
     void init()
     {
+        PlaybackCoordinator::self().setAllowMultiple(false);
         w = new MainWindow(qEnvironmentVariable("GLASSTUBE_CLIP"), true);
         w->resize(1280, 800);
         w->show();
@@ -448,6 +453,7 @@ private Q_SLOTS:
     }
     void tabs()
     {
+        PlaybackCoordinator::self().setAllowMultiple(true);
         auto *bar = w->tabs();
         QCOMPARE(bar->count(), 1);
         w->openVideo(videos[1], true, false); // background tab
@@ -481,6 +487,104 @@ private Q_SLOTS:
         key(Qt::Key_T, Qt::ControlModifier | Qt::ShiftModifier);
         QTRY_COMPARE(bar->count(), 2);
         QCOMPARE(w->page()->title(), videos[1].title);
+        PlaybackCoordinator::self().setAllowMultiple(false);
+    }
+    void singlePlayback()
+    {
+        auto *first = v();
+        w->openVideo(videos[1], true, false);
+        QVERIFY(first->playing());
+        w->tabs()->setCurrentIndex(1);
+        auto *second = v();
+        QVERIFY(second->paused());
+        QVERIFY(first->playing());
+        second->setPaused(false);
+        QVERIFY(first->paused());
+        QVERIFY(!second->paused());
+        QTRY_VERIFY_WITH_TIMEOUT(second->position() > 0.3, 8000);
+        QTest::qWait(300); // let the final position update after pausing arrive
+        const double stoppedAt = first->position();
+        QTest::qWait(500);
+        QVERIFY(qAbs(first->position() - stoppedAt) < 0.2);
+        first->setPaused(false);
+        QVERIFY(second->paused());
+        QVERIFY(!first->paused());
+        PlaybackCoordinator::self().setAllowMultiple(true);
+        second->setPaused(false);
+        QVERIFY(!first->paused());
+        QVERIFY(!second->paused());
+        PlaybackCoordinator::self().setAllowMultiple(false);
+        QVERIFY(first->paused());
+        QVERIFY(!second->paused());
+        QVERIFY(!Settings::Player::allowMultiplePlayback.get());
+    }
+    void soundOnlyHandoff()
+    {
+        Settings::Player::whenLeft.set(u"sound"_s);
+        auto *first = v();
+        w->page()->goSection(u"Home"_s);
+        QVERIFY(!first->paused());
+        const double before = first->position();
+        QTRY_VERIFY_WITH_TIMEOUT(first->position() > before + 0.3, 5000);
+        w->openVideo(videos[1], true, true);
+        QVERIFY(first->paused());
+        QTRY_VERIFY(!v()->paused());
+        Settings::Player::whenLeft.reset();
+    }
+    void pendingAndPipPlayback()
+    {
+        auto *firstPage = w->watch();
+        auto *first = firstPage->surface();
+        firstPage->setPip(true);
+        w->openVideo(videos[1], true, false);
+        w->tabs()->setCurrentIndex(1);
+        auto *second = v();
+        second->setPaused(false);
+        QVERIFY(first->paused());
+        first->setPaused(false);
+        QVERIFY(second->paused());
+        second->beginLoading();
+        second->setPaused(false);
+        QVERIFY(first->paused());
+        first->setPaused(false);
+        QVERIFY(second->paused());
+        second->open(qEnvironmentVariable("GLASSTUBE_CLIP"));
+        QTest::qWait(300);
+        QVERIFY(second->paused());
+        QVERIFY(!first->paused());
+    }
+    void settingsMultiplePlayback()
+    {
+        Settings::Player::allowMultiplePlayback.reset();
+        QVERIFY(Settings::Player::allowMultiplePlayback.get());
+        PlaybackCoordinator::self().setAllowMultiple(false);
+        SettingsDialog::openFor(w);
+        auto *dialog = w->findChild<SettingsDialog *>();
+        QVERIFY(dialog);
+        QCheckBox *option = nullptr;
+        for (auto *box : dialog->findChildren<QCheckBox *>())
+            if (box->accessibleName() == u"Allow multiple videos to play at the same time"_s)
+                option = box;
+        QVERIFY(option);
+        QVERIFY(!option->isChecked());
+        option->click();
+        QVERIFY(Settings::Player::allowMultiplePlayback.get());
+        QCOMPARE(appSettings().value(u"player/allowMultiplePlayback"_s).toBool(), true);
+        PlaybackCoordinator::self().setAllowMultiple(false);
+        QVERIFY(!option->isChecked());
+        dialog->close();
+    }
+    void supersededCountdown()
+    {
+        auto *firstPage = w->watch();
+        firstPage->endScreen()->begin({videos[1]}, 0.5);
+        QVERIFY(firstPage->endScreen()->counting());
+        w->openVideo(videos[1], true, false);
+        w->tabs()->setCurrentIndex(1);
+        v()->setPaused(false);
+        QVERIFY(!firstPage->endScreen()->counting());
+        QTest::qWait(800);
+        QCOMPARE(firstPage->video().id, videos[0].id);
     }
     void hiddenTabKeepsPlayingWithoutVideoDecoding()
     {

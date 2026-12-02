@@ -6,11 +6,21 @@ Run as: python3 -I resolver_worker.py /path/to/yt-dlp [yt-dlp options: cookies, 
 Loads the yt-dlp that is installed (its zipapp is importable), so updating yt-dlp updates this.
 """
 import json
+import os
 import queue
+import re
+import site
 import sys
 import threading
+import zipfile
 
 sys.path.insert(0, sys.argv[1])
+# Isolated mode omits user site-packages. A Python entry point installed there
+# needs its interpreter's user site; a zipapp already carries its own modules.
+if sys.prefix == sys.base_prefix and os.path.isfile(sys.argv[1]) and not zipfile.is_zipfile(sys.argv[1]):
+    with open(sys.argv[1], "rb") as entry:
+        if re.match(rb"^#!\s*(?:\S*/)?(?:env\s+)?python(?:3(?:\.\d+)?)?(?:\s|$)", entry.readline(4096)):
+            sys.path.append(site.getusersitepackages())
 out = sys.stdout
 sys.stdout = sys.stderr  # nothing else may write to the protocol
 lock = threading.Lock()

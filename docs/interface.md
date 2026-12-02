@@ -27,8 +27,12 @@ named by a string, or a **video**.
 - Leaving a playing video for a section does what `player/leave` says: float it in picture in picture (the
   default), keep only its sound, or pause. A paused video's last picture flies back into its card, if the card is
   in sight.
-- A tab restored at start, or a video opened in the background, is **asleep**: it knows its video but starts
-  nothing until you look at it.
+- Restored video tabs load on their first visit. When multiple playback is allowed (the default), they start playing;
+  background videos also start playing immediately. With multiple playback turned off, both load paused on first visit.
+- Several videos can play at once by default. Turn off **Allow multiple videos to play at the same time** in
+  **Configure GlassTube → Watching** to pause other videos when one starts or resumes, including Shorts and
+  videos playing in picture in picture or as sound only. Turning it off while several videos are playing or
+  loading leaves only the most recently started or resumed video playing.
 
 ## Pages and sections
 

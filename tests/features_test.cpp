@@ -22,6 +22,7 @@
 #include "folders/VideoFolder.h"
 #include "library/Library.h"
 #include "media/MediaCache.h"
+#include "media/PlaybackCoordinator.h"
 #include "media/VideoSurface.h"
 #include "model/Duration.h"
 #include "notes/NoteEditor.h"
@@ -1991,6 +1992,43 @@ private Q_SLOTS:
         w->page()->back();
         QTRY_VERIFY(!s->current()->surface()->paused());
     }
+    void shortsPlaybackHandoff()
+    {
+        PlaybackCoordinator::self().setAllowMultiple(false);
+        w->openVideo(Sample::section(u"Home"_s)[0], false);
+        const int watchTab = w->tabs()->currentIndex();
+        auto *watch = w->watch()->surface();
+        QTRY_VERIFY(!watch->paused());
+        w->newTab();
+        const int shortsTab = w->tabs()->currentIndex();
+        w->page()->goSection(u"Shorts"_s);
+        QTRY_VERIFY(shorts() && shorts()->current());
+        auto *shortVideo = shorts()->current()->surface();
+        QTRY_VERIFY(!shortVideo->paused());
+        QVERIFY(watch->paused());
+        ShortCell *neighbor = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT([&] {
+            for (auto *cell : shorts()->findChildren<ShortCell *>())
+                if (cell->index() == 1)
+                    neighbor = cell;
+            return neighbor && neighbor->ready();
+        }(), 8000);
+        QVERIFY(neighbor->surface()->paused());
+        QVERIFY(!shortVideo->paused());
+        watch->setPaused(false);
+        QVERIFY(shortVideo->paused());
+        shortVideo->setPaused(false);
+        QVERIFY(watch->paused());
+        PlaybackCoordinator::self().setAllowMultiple(true);
+        watch->setPaused(false);
+        w->tabs()->setCurrentIndex(watchTab);
+        PlaybackCoordinator::self().setAllowMultiple(false);
+        QVERIFY(!watch->paused());
+        w->tabs()->setCurrentIndex(shortsTab);
+        QTRY_VERIFY(shorts() && shorts()->current());
+        QVERIFY(shorts()->current()->surface()->paused());
+        QVERIFY(!watch->paused());
+    }
     void shortsCommentsBelongToTheShort()
     {
         auto *s = shorts();
@@ -2017,6 +2055,8 @@ private Q_SLOTS:
         QTRY_COMPARE(shorts()->findChild<CommentsPanel *>()->video().id, shorts()->current()->video().id);
         w->page()->back();
         QTRY_VERIFY(shorts() == before);
+        QTRY_VERIFY(before->current());
+        QVERIFY(before->current()->surface()->paused());
     }
     void shortsSources()
     {
@@ -2066,6 +2106,9 @@ private Q_SLOTS:
         auto *s = shorts();
         QVERIFY(s);
         QTRY_VERIFY(s->current() && s->current()->ready());
+        if (s->current()->surface()->paused())
+            s->togglePlay();
+        QVERIFY(!s->current()->surface()->paused());
         const QString next = s->items()[s->at() + 1].id, after = s->items()[s->at() + 2].id;
         const auto n = s->items().size();
         ShortCell *c = nullptr;

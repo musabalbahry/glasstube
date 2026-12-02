@@ -28,7 +28,7 @@ public:
 
     void goSection(const QString &name) { go({name, {}}); }
     void goVideo(const Video &v) { go({{}, v}); }
-    /// Goes to a video without starting it until the tab is looked at; then it waits, paused.
+    /// Goes to a video without starting it until the tab is looked at.
     void later(const Video &v);
     void wake();
     void back() { step(-1); }
@@ -62,7 +62,7 @@ protected:
 private:
     void openFromPage(const Video &v, bool newTab);
     void ensureWatchPage();
-    void showVideo(bool restart);
+    void showVideo(bool restart, bool startPaused = false);
     void showSection(bool restart);
     std::pair<QImage, QRect> leaveVideo();
     Page *pageFor(const QString &key, bool restart);

@@ -60,6 +60,7 @@ namespace Settings
 {
 namespace Player
 {
+inline const Setting<bool> allowMultiplePlayback {"player/allowMultiplePlayback", true};
 inline const Setting<bool> autoplay {"player/autoplay", true}; // play what comes next when a video ends
 inline const Setting<double> countdown {"player/countdown", 6.0}; // seconds the end screen waits before it does
 inline const Setting<int> volume {"player/volume", 100}; // loudness, in percent

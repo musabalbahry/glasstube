@@ -43,7 +43,7 @@ void EndScreen::begin(const QList<Video> &list, double seconds)
                 m_left = 0;
                 const Video v = m_list.value(0);
                 end();
-                Q_EMIT play(v);
+                Q_EMIT autoplay(v);
                 return false;
             }
         }
@@ -58,6 +58,12 @@ void EndScreen::end()
 {
     m_left = 0;
     hide();
+}
+
+void EndScreen::cancelCountdown()
+{
+    m_left = 0;
+    update();
 }
 
 void EndScreen::arrange()

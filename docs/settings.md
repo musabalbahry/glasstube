@@ -24,6 +24,8 @@ comments. Removing a line from `glasstube.ini` returns that setting to its defau
 A few are worth knowing about:
 
 - `player/leave` (`pip`, `sound` or `pause`): what happens to a playing video when you leave its page.
+- `player/allowMultiplePlayback` (on by default): **Allow multiple videos to play at the same time** under
+  **Watching**. When off, starting or resuming a video pauses the others, including videos that are still loading.
 - `look/glass`: how much of the desktop shows through, 0 to 100.
 - `sponsorblock/userID`: the private id your SponsorBlock parts and votes are sent with. Keep it to
   yourself; paste the browser extension's here to go on as the same person.

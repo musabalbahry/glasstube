@@ -110,6 +110,8 @@ private:
     qint64 m_gridTouched = 0; // when the user last scrolled the grid: it does not move under them for a while
     bool m_gridMoving = false; // the grid is scrolling to the Short being watched
     bool m_wasSideBySide = false;
+    bool m_playbackWanted = false, m_firstPlayback = true, m_automaticStep = false;
+    quint64 m_playbackToken = 0;
     void followCommentsChoice();
     QLabel *m_state;
     bool m_commentsOpen = false, m_loading = false, m_drag = false, m_moved = false, m_wasPlaying = true, m_holding = false, m_seekDrag = false;

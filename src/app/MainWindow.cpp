@@ -219,7 +219,10 @@ TabPage *MainWindow::newTab(bool activate, const QString &section, const Video *
 void MainWindow::openVideo(const Video &v, bool inNewTab, bool activate)
 {
     TabPage *p = inNewTab ? newTab(activate) : page();
-    p->goVideo(v);
+    if (inNewTab && !activate && !Settings::Player::allowMultiplePlayback.get())
+        p->later(v);
+    else
+        p->goVideo(v);
 }
 
 void MainWindow::closeTab(int id)
@@ -232,6 +235,8 @@ void MainWindow::closeTab(int id)
         return;
     }
     m_closed << qMakePair(p->place().section, p->place().video);
+    if (p->player())
+        p->player()->surface()->setPaused(true);
     m_pages.remove(id);
     // Move to a neighbour first, so the closing tab is never shown empty.
     if (tabs()->currentIndex() == tabs()->indexOfId(id)) {
@@ -448,7 +453,7 @@ QJsonObject MainWindow::session() const
     return {{u"tabs"_s, list}, {u"geometry"_s, QString::fromLatin1(saveGeometry().toBase64())}};
 }
 
-/// The tabs of last time. Videos wait until their tab is looked at; only the one in front loads, paused.
+/// The tabs of last time. Videos wait until their tab is looked at, then play if multiple playback is allowed.
 void MainWindow::restore(const QJsonObject &o)
 {
     if (const QByteArray g = QByteArray::fromBase64(o["geometry"_L1].toString().toLatin1()); !g.isEmpty())

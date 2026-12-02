@@ -16,11 +16,13 @@ public:
     /// `seconds` 0: nothing starts by itself.
     void begin(const QList<Video> &list, double seconds);
     void end();
+    void cancelCountdown();
     bool counting() const { return m_left > 0; }
     void setSmall(bool on) { m_small = on; }
 
 Q_SIGNALS:
     void play(const Video &v);
+    void autoplay(const Video &v);
     void replay();
 
 protected:

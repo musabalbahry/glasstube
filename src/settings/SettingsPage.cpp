@@ -11,6 +11,7 @@
 #include "downloads/Downloader.h"
 #include "library/Library.h"
 #include "media/Screenshot.h"
+#include "media/PlaybackCoordinator.h"
 #include "model/Duration.h"
 #include "notifications/Notifier.h"
 #include "settings/Settings.h"
@@ -191,6 +192,10 @@ void SettingsPage::addNotificationTests()
 void SettingsPage::addWatching()
 {
     group(tr("Watching"));
+    auto &playback = PlaybackCoordinator::self();
+    auto *multiple = check(tr("Allow multiple videos to play at the same time"), playback.allowMultiple(),
+                           [](bool on) { PlaybackCoordinator::self().setAllowMultiple(on); });
+    connect(&playback, &PlaybackCoordinator::allowMultipleChanged, multiple, &QCheckBox::setChecked);
     setting(tr("Play the next video when one ends"), Settings::Player::autoplay);
     choice(tr("Wait before the next one"), {{tr("3 seconds"), 3.0}, {tr("6 seconds"), 6.0}, {tr("10 seconds"), 10.0}}, Settings::Player::countdown.get(),
            [](const QVariant &v) { Settings::Player::countdown.set(v.toDouble()); });

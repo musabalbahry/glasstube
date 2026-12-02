@@ -10,6 +10,7 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QProcess>
@@ -61,7 +62,18 @@ void StreamResolver::start()
 {
     if (m_proc || !m_usable)
         return;
-    const QString python = QStandardPaths::findExecutable(u"python3"_s), ytdlp = YouTube::program();
+    const QString ytdlp = YouTube::program();
+    QString python = QStandardPaths::findExecutable(u"python3"_s);
+    // pipx and Python package installers create an entry point with the interpreter of
+    // its environment in the shebang. Use that interpreter so its packages are visible.
+    QFile executable(ytdlp);
+    if (executable.open(QIODevice::ReadOnly)) {
+        const QString line = QString::fromUtf8(executable.readLine(4096)).trimmed();
+        static const QRegularExpression shebang(u"^#!(\\S*/python(?:3(?:\\.\\d+)?)?)$"_s);
+        const auto match = shebang.match(line);
+        if (match.hasMatch() && QFileInfo(match.captured(1)).isExecutable())
+            python = match.captured(1);
+    }
     if (python.isEmpty() || ytdlp.isEmpty()) {
         m_usable = false;
         return;

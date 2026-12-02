@@ -157,7 +157,7 @@ void ShortCell::setActive(bool on)
         if (m_surface->position() > 0.05 && m_ready)
             m_surface->seek(0);
     } else {
-        m_surface->setPaused(false);
+        m_surface->setPaused(false, false);
     }
 }
 

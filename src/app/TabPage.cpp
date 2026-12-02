@@ -49,9 +49,12 @@ void TabPage::wake()
     if (!m_asleep)
         return;
     m_asleep = false;
-    apply();
-    if (m_watch)
-        m_watch->surface()->setPaused(true);
+    if (onVideo()) {
+        showVideo(false, !Settings::Player::allowMultiplePlayback.get());
+        Q_EMIT changed();
+    } else {
+        apply();
+    }
 }
 
 void TabPage::resizeEvent(QResizeEvent *e)
@@ -140,7 +143,7 @@ void TabPage::ensureWatchPage()
     });
 }
 
-void TabPage::showVideo(bool restart)
+void TabPage::showVideo(bool restart, bool startPaused)
 {
     ensureWatchPage();
     if (m_watch->leftBehind()) // it comes back where it was
@@ -148,7 +151,7 @@ void TabPage::showVideo(bool restart)
     // Copy: play() can be re-entered through signals that replace the history.
     const Video v = place().video;
     setCurrentWidget(m_watch);
-    m_watch->play(v, restart);
+    m_watch->play(v, restart, startPaused);
 }
 
 /// A section such as Home or a channel. A video that was playing goes on, floats, or pauses, as set.

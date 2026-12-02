@@ -354,8 +354,10 @@ void VideoSurface::setVideoDecoding(bool on)
     updateAwake();
 }
 
-void VideoSurface::setPaused(bool paused)
+void VideoSurface::setPaused(bool paused, bool request)
 {
+    if (!paused && request && (m_paused || m_ended) && m_playRequest)
+        m_playRequest();
     if (!paused && m_ended) { // play again
         m_ended = false;
         seek(0);
@@ -371,6 +373,8 @@ void VideoSurface::seek(double seconds, bool exact)
 {
     m_pos = m_duration > 0 ? qBound(0.0, seconds, m_duration) : qMax(0.0, seconds);
     if (m_ended && m_pos < m_duration - 0.1) {
+        if (!m_paused && m_playRequest)
+            m_playRequest();
         m_ended = false;
         Q_EMIT stateChanged();
     }

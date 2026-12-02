@@ -14,6 +14,7 @@
 #include "library/Library.h"
 #include "library/SaveMenu.h"
 #include "media/Screenshot.h"
+#include "media/PlaybackCoordinator.h"
 #include "media/Thumbnails.h"
 #include "media/VideoSurface.h"
 #include "model/Duration.h"
@@ -92,6 +93,11 @@ WatchPage::WatchPage(QWidget *parent)
     m_away->setAutoFillBackground(false);
     m_away->hide();
     m_video = new VideoSurface(this);
+    PlaybackCoordinator::self().registerPlayer(this, [this] {
+        return !video().id.isEmpty() && !m_video->paused() && !m_video->ended()
+            && m_video->error().isEmpty() && (m_video->loading() || !m_video->source().isEmpty());
+    }, [this] { m_video->setPaused(true); });
+    m_video->setPlayRequestHandler([this] { PlaybackCoordinator::self().request(this); });
     m_overlay = new PlayerOverlay(m_video);
     m_sponsors = new SponsorSkipper(m_video, m_overlay);
     m_segmentPanel = new SegmentPanel(m_video, m_sponsors, m_overlay);
@@ -190,7 +196,10 @@ void WatchPage::connectStream()
             return;
         ++m_retries;
         StreamResolver::self().forget(video().id);
-        QTimer::singleShot(0, this, [this, at = m_video->position()] { startStream(at); });
+        QTimer::singleShot(0, this, [this, at = m_video->position(), generation = m_streamGeneration] {
+            if (generation == m_streamGeneration)
+                startStream(at);
+        });
     });
 }
 
@@ -230,7 +239,17 @@ void WatchPage::connectEndScreen()
     connect(m_video, &VideoSurface::positionChanged, this, &WatchPage::followPosition);
     connect(m_video, &VideoSurface::endReached, this, [this] { ended(); });
     m_end = new EndScreen(m_overlay);
+    connect(&PlaybackCoordinator::self(), &PlaybackCoordinator::requested, this, [this](QObject *owner, quint64) {
+        if (owner != this && !PlaybackCoordinator::self().allowMultiple())
+            m_end->cancelCountdown();
+    });
     connect(m_end, &EndScreen::play, this, [this](const Video &v) {
+        m_overlay->hold(m_video->grabFramebuffer());
+        Q_EMIT openVideo(v, false);
+    });
+    connect(m_end, &EndScreen::autoplay, this, [this](const Video &v) {
+        if (!PlaybackCoordinator::self().canContinue(this, m_endPlaybackToken))
+            return;
         m_overlay->hold(m_video->grabFramebuffer());
         Q_EMIT openVideo(v, false);
     });
@@ -305,6 +324,7 @@ void WatchPage::writeNote()
         t->setCurrentWidget(m_notes);
     revealPanels();
     if (!m_notes->writing() && Settings::Notes::pauseWhileWriting.get() && !m_video->paused() && !m_video->ended()) {
+        m_notePlaybackToken = PlaybackCoordinator::self().token(this);
         m_video->setPaused(true);
         m_pausedForNote = true;
     }
@@ -613,7 +633,8 @@ void WatchPage::buildNotesTab()
     connect(m_notes, &NotesPanel::writingChanged, this, [this](bool on) {
         if (!on && m_pausedForNote) {
             m_pausedForNote = false;
-            m_video->setPaused(false);
+            if (m_video->paused() && (isVisible() || pip()) && PlaybackCoordinator::self().canContinue(this, m_notePlaybackToken))
+                m_video->setPaused(false);
         }
         if (!on && Notes::self().count(video().id) == 0) {
             m_notesOpen = false;
@@ -629,16 +650,23 @@ void WatchPage::buildNotesTab()
     });
 }
 
-void WatchPage::play(const Video &v, bool restart)
+void WatchPage::play(const Video &v, bool restart, bool startPaused)
 {
+    if (!startPaused)
+        PlaybackCoordinator::self().request(this);
     if (!restart && v.id == video().id && m_video->error().isEmpty() && !m_video->ended()) { // already here: it goes on
-        if (v.linkSeconds >= 0)
-            seekTo(v.linkSeconds);
-        m_video->setPaused(false);
+        if (v.linkSeconds >= 0) {
+            if (startPaused)
+                m_video->seek(v.linkSeconds);
+            else
+                seekTo(v.linkSeconds);
+        }
+        m_video->setPaused(startPaused, false);
         return;
     }
+    ++m_streamGeneration;
     reportHistory(); // for the video that ends here
-    resetFor(v, restart);
+    resetFor(v, restart, startPaused);
     startPicture(v, restart);
     setUpAround(v);
     if (YouTube::isReal(v.id))
@@ -649,7 +677,7 @@ void WatchPage::play(const Video &v, bool restart)
 }
 
 /// Forgets everything about the previous video.
-void WatchPage::resetFor(const Video &v, bool restart)
+void WatchPage::resetFor(const Video &v, bool restart, bool startPaused)
 {
     const bool real = YouTube::isReal(v.id);
     m_likesText.clear();
@@ -677,7 +705,7 @@ void WatchPage::resetFor(const Video &v, bool restart)
     VideoSurface::Look look = m_video->look(); // the colors stay, the place in the picture does not
     look.zoom = look.panX = look.panY = 0;
     m_video->setLook(look);
-    m_video->setPaused(false);
+    m_video->setPaused(startPaused, false);
 }
 
 /// From a downloaded copy if there is one, else from YouTube, else the sample clip; where it was left, or where a link says.
@@ -954,13 +982,14 @@ void WatchPage::showDescription()
 void WatchPage::startStream(double at)
 {
     const QString id = video().id;
+    const quint64 generation = ++m_streamGeneration;
     if (m_retries >= 3) { // two other formats were tried too
         m_video->open(YouTube::url(id), at);
         return;
     }
     m_video->beginLoading();
-    StreamResolver::self().get(id, this, [this, id, at](const QJsonObject &o, const QString &error) {
-        if (id != video().id)
+    StreamResolver::self().get(id, this, [this, id, at, generation](const QJsonObject &o, const QString &error) {
+        if (id != video().id || generation != m_streamGeneration)
             return;
         Trace::mark("resolved");
         const auto s = error.isEmpty() ? StreamResolver::streams(o, m_video->maxHeight()) : StreamResolver::Streams();
@@ -1138,7 +1167,9 @@ void WatchPage::ended()
         return;
     const auto &lib = Library::self();
     const bool queued = lib.queueAt() + 1 < lib.queue().size();
-    if (queued && m_overlay->autoplay()) {
+    m_endPlaybackToken = PlaybackCoordinator::self().token(this);
+    const bool continuePlayback = !m_video->paused() && PlaybackCoordinator::self().canContinue(this, m_endPlaybackToken);
+    if (queued && m_overlay->autoplay() && continuePlayback) {
         m_overlay->hold(m_video->grabFramebuffer());
         playNext();
         return;
@@ -1150,7 +1181,7 @@ void WatchPage::ended()
     if (m_video->looping())
         return;
     m_end->setSmall(outside());
-    m_end->begin(list, m_overlay->autoplay() && !list.isEmpty() ? Settings::Player::countdown.get() : 0);
+    m_end->begin(list, m_overlay->autoplay() && continuePlayback && !list.isEmpty() ? Settings::Player::countdown.get() : 0);
     if (m_overlay->autoplay() && !list.isEmpty())
         StreamResolver::self().prefetchMedia(list.first().id, m_video->maxHeight());
 }

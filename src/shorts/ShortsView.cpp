@@ -12,6 +12,7 @@
 #include "library/Library.h"
 #include "library/SaveMenu.h"
 #include "media/MediaCache.h"
+#include "media/PlaybackCoordinator.h"
 #include "media/Thumbnails.h"
 #include "media/VideoSurface.h"
 #include "settings/Settings.h"
@@ -86,6 +87,12 @@ ShortsView::ShortsView(QWidget *parent)
 {
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
+    PlaybackCoordinator::self().registerPlayer(this, [this] { return isVisible() && m_playbackWanted; }, [this] {
+        m_playbackWanted = false;
+        m_wasPlaying = false;
+        for (auto *c : m_cells)
+            c->surface()->setPaused(true);
+    });
     createCells();
     createHeader();
     createActions();
@@ -100,16 +107,29 @@ void ShortsView::createCells()
 {
     for (auto &c : m_cells) {
         c = new ShortCell(this);
+        c->surface()->setPlayRequestHandler([this] {
+            m_playbackWanted = true;
+            m_playbackToken = PlaybackCoordinator::self().request(this);
+        });
         c->hide();
         connect(c, &ShortCell::unplayable, this, [this, c] { drop(c); }, Qt::QueuedConnection);
         connect(c, &ShortCell::finished, this, [this, c] {
-            if (c == current() && Settings::Shorts::advance.get())
+            if (c == current() && Settings::Shorts::advance.get() && m_playbackWanted
+                && PlaybackCoordinator::self().canContinue(this, m_playbackToken)) {
+                m_automaticStep = true;
                 step(1);
+                m_automaticStep = false;
+            }
         });
         connect(c->surface(), &VideoSurface::positionChanged, this, [this, c] {
             auto *s = c->surface();
-            if (c == current() && Settings::Shorts::advance.get() && s->duration() > 2 && s->position() > s->duration() - 0.15 && !m_drag)
+            if (c == current() && Settings::Shorts::advance.get() && m_playbackWanted
+                && PlaybackCoordinator::self().canContinue(this, m_playbackToken)
+                && s->duration() > 2 && s->position() > s->duration() - 0.15 && !m_drag) {
+                m_automaticStep = true;
                 step(1);
+                m_automaticStep = false;
+            }
         });
     }
 }
@@ -455,8 +475,10 @@ void ShortsView::more()
                 updateMoreButton();
                 if (m_items.isEmpty() && m_endless)
                     more();
-                else if (m_items.isEmpty())
+                else if (m_items.isEmpty()) {
+                    m_playbackWanted = m_wasPlaying = false;
                     m_state->setText(error.isEmpty() ? tr("None of your channels has Shorts.") : error);
+                }
             });
         return;
     }
@@ -473,6 +495,8 @@ void ShortsView::more()
             if (!error.isEmpty() && m_items.isEmpty())
                 m_state->setText(error);
             m_endless = error.isEmpty() && !m_token.isEmpty();
+            if (m_items.isEmpty() && !m_endless)
+                m_playbackWanted = m_wasPlaying = false;
             updateMoreButton();
             fillCells();
             if (m_endless && m_items.size() - m_at < 5)
@@ -523,6 +547,10 @@ void ShortsView::fillCells()
 void ShortsView::drop(ShortCell *c)
 {
     const int i = c->index();
+    if (c == current() && m_items.size() < 2) {
+        m_playbackWanted = m_wasPlaying = false;
+        c->surface()->setPaused(true);
+    }
     if (i < 0 || i >= m_items.size() || m_items[i].id != c->video().id || m_items.size() < 2 || m_drag)
         return; // the only one there is says why
     m_items.removeAt(i);
@@ -543,7 +571,8 @@ void ShortsView::arrived()
 {
     for (auto *c : m_cells)
         if (c->index() >= 0)
-            c->setActive(c->index() == m_at && isVisible());
+            c->setActive(c->index() == m_at && isVisible() && m_playbackWanted
+                         && PlaybackCoordinator::self().canContinue(this, m_playbackToken));
     m_state->setVisible(m_items.isEmpty());
     m_actions->setVisible(!m_items.isEmpty());
     if (!current())
@@ -763,6 +792,12 @@ void ShortsView::settle(int target)
 {
     m_pos.target = target;
     if (target != m_at) {
+        if (!m_automaticStep) {
+            m_playbackWanted = true;
+            m_playbackToken = PlaybackCoordinator::self().request(this);
+        } else if (PlaybackCoordinator::self().allowMultiple()) {
+            m_playbackToken = PlaybackCoordinator::self().request(this);
+        }
         m_at = target;
         fillCells();
         arrived();
@@ -798,6 +833,8 @@ void ShortsView::showComments(bool on, bool remember)
 void ShortsView::togglePlay()
 {
     if (ShortCell *c = current()) {
+        if (!c->surface()->paused())
+            m_playbackWanted = false;
         c->surface()->setPaused(!c->surface()->paused());
         c->flash();
     }
@@ -1073,6 +1110,15 @@ void ShortsView::resizeEvent(QResizeEvent *e)
 void ShortsView::showEvent(QShowEvent *e)
 {
     QWidget::showEvent(e);
+    if (m_firstPlayback) {
+        m_firstPlayback = false;
+        m_playbackWanted = true;
+        m_playbackToken = PlaybackCoordinator::self().request(this);
+    } else {
+        m_playbackWanted = m_wasPlaying && PlaybackCoordinator::self().canContinue(this, m_playbackToken);
+        if (m_playbackWanted && PlaybackCoordinator::self().allowMultiple())
+            m_playbackToken = PlaybackCoordinator::self().request(this);
+    }
     setFocus();
     m_release->stop();
     fillCells();
@@ -1080,7 +1126,7 @@ void ShortsView::showEvent(QShowEvent *e)
         arrived();
     for (auto *c : m_cells)
         if (c->index() >= 0)
-            c->setActive(c->index() == m_at && m_wasPlaying);
+            c->setActive(c->index() == m_at && m_playbackWanted);
     followCommentsChoice();
     layoutAll();
 }
@@ -1099,7 +1145,9 @@ void ShortsView::followCommentsChoice()
 void ShortsView::hideEvent(QHideEvent *e)
 {
     QWidget::hideEvent(e);
-    m_wasPlaying = !current() || !current()->surface()->paused();
+    m_wasPlaying = m_playbackWanted && PlaybackCoordinator::self().canContinue(this, m_playbackToken)
+                   && (current() ? !current()->surface()->paused() : m_loading);
+    m_playbackWanted = false;
     for (auto *c : m_cells)
         c->surface()->setPaused(true);
     m_release->start();

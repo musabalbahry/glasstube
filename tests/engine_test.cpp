@@ -422,7 +422,14 @@ private Q_SLOTS:
     }
     void signedOutPages()
     {
-        for (const char *s : {"Subscriptions", "Channels", "Notifications"}) {
+        w->page()->goSection(u"Subscriptions"_s);
+        QTRY_VERIFY_WITH_TIMEOUT([this] {
+            for (auto *label : w->page()->currentWidget()->findChildren<QLabel *>())
+                if (label->isVisible() && label->text() == u"No subscriptions yet"_s)
+                    return true;
+            return false;
+        }(), 5000);
+        for (const char *s : {"Channels", "Notifications"}) {
             w->page()->goSection(QString::fromLatin1(s));
             QTest::qWait(400);
             bool ask = false;

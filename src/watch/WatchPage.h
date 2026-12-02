@@ -48,7 +48,7 @@ public:
     ~WatchPage() override;
 
     /// Continues when `v` is already loaded, unless `restart`.
-    void play(const Video &v, bool restart = false);
+    void play(const Video &v, bool restart = false, bool startPaused = false);
     const Video &video() const { return m_info.video; }
     const VideoInfo &info() const { return m_info; }
     VideoSurface *surface() const { return m_video; }
@@ -108,7 +108,7 @@ protected:
 
 private:
     QWidget *buildInfo();
-    void resetFor(const Video &v, bool restart);
+    void resetFor(const Video &v, bool restart, bool startPaused);
     void startPicture(const Video &v, bool restart);
     void setUpAround(const Video &v);
     void fetchDetails(const Video &v);
@@ -198,6 +198,9 @@ private:
     NotesPanel *m_notes;
     class SegmentPanel *m_segmentPanel;
     bool m_notesOpen = false, m_pausedForNote = false;
+    quint64 m_notePlaybackToken = 0;
+    quint64 m_endPlaybackToken = 0;
+    quint64 m_streamGeneration = 0;
     void showMarks();
     ChatPanel *m_chat;
     QTimer *m_report;
