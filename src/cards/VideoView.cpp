@@ -134,6 +134,10 @@ void VideoView::fit()
                                               : QSize(w, (w - 16) * 16 / 9 + fm.height() * 3 + 30);
         if (gridSize() != cell)
             setGridSize(cell);
+        if (columns != m_columns) {
+            m_columns = columns;
+            Q_EMIT columnsChanged();
+        }
     }
     if (m_shelf) {
         setFixedHeight(gridSize().height() + 2);

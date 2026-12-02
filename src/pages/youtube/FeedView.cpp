@@ -245,28 +245,8 @@ void FeedView::add(QList<FeedGroup> groups)
             const auto layout = all([](const Video &x) { return x.kind == Video::Channel; }) ? VideoView::People : m_layout;
             VideoView *v = m_list->add(g.title, g.items, layout, removable);
             m_page->addVideoView(v);
-            if (g.more) {
-                auto *b = flatButton("arrow-down", tr("Show More"));
-                m_list->addWidget(b);
-                connect(b, &QToolButton::clicked, this, [this, v, b, handle = std::make_shared<QString>(g.handle)] {
-                    b->setEnabled(false);
-                    Engine::self().groups(
-                        u"more"_s, {{u"group"_s, *handle}}, b,
-                        [this, v, b, handle](const QList<FeedGroup> &more) {
-                            for (const FeedGroup &m : more) {
-                                static_cast<VideoModel *>(v->model())->append(m.items);
-                                m_videos += m.items;
-                                *handle = m.handle;
-                                b->setVisible(m.more && !m.items.isEmpty());
-                            }
-                        },
-                        [b](const QString &error) {
-                            b->setEnabled(true);
-                            if (!error.isEmpty())
-                                b->hide();
-                        });
-                });
-            }
+            if (g.more)
+                showMoreFor(g, v);
         } else {
             m_tail = g.more ? g.handle : QString();
             for (const Video &x : g.items)
@@ -277,6 +257,59 @@ void FeedView::add(QList<FeedGroup> groups)
         onGroups(groups);
     if (afterFirst && !m_videos.isEmpty())
         std::exchange(afterFirst, nullptr)(), afterFailure = nullptr;
+}
+
+// A group comes with a handful of videos and a handle for the rest. The button asks for them. So does the grid by
+// itself while its rows are not full: a wide window fits more cards side by side than the group brought.
+void FeedView::showMoreFor(const FeedGroup &g, VideoView *v)
+{
+    auto *b = flatButton("arrow-down", tr("Show More"));
+    m_list->addWidget(b);
+    connect(b, &QToolButton::clicked, this, [this, v, b, handle = std::make_shared<QString>(g.handle)] {
+        b->setEnabled(false);
+        moreGroups(
+            *handle, b,
+            [this, v, b, handle](const QList<FeedGroup> &more) {
+                for (const FeedGroup &m : more) {
+                    static_cast<VideoModel *>(v->model())->append(m.items);
+                    m_videos += m.items;
+                    *handle = m.handle;
+                    b->setVisible(m.more && !m.items.isEmpty());
+                }
+            },
+            [b](const QString &error) {
+                b->setEnabled(true);
+                if (!error.isEmpty())
+                    b->hide();
+            });
+    });
+    auto fills = std::make_shared<int>(0); // asked by itself at this width; a few groups fill any row
+    auto fill = [v, b, fills] {
+        const int n = v->model()->rowCount(), c = v->columns();
+        const bool enough = n >= c && (n % c == 0 || n % c >= c / 2); // the first row full, the last at least half
+        if (b->isHidden() || !b->isEnabled() || c < 2 || enough || *fills >= 6)
+            return;
+        ++*fills;
+        b->click();
+    };
+    connect(v, &VideoView::columnsChanged, b, [fill, fills, b] {
+        *fills = 0;
+        QTimer::singleShot(0, b, fill);
+    });
+    connect(v->model(), &QAbstractItemModel::rowsInserted, b, [fill, b] { QTimer::singleShot(0, b, fill); });
+    QTimer::singleShot(0, b, fill);
+}
+
+void FeedView::moreGroups(const QString &handle, QObject *owner, std::function<void(QList<FeedGroup>)> got, std::function<void(QString)> done)
+{
+    if (!moreOf) {
+        Engine::self().groups(u"more"_s, {{u"group"_s, handle}}, owner, std::move(got), std::move(done));
+        return;
+    }
+    QTimer::singleShot(0, owner, [got, done, groups = moreOf(handle)] {
+        got(groups);
+        done({});
+    });
 }
 
 void FeedView::loadMore()
