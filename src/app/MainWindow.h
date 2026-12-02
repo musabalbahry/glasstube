@@ -50,6 +50,8 @@ public:
     void toggleTheater();
     void toggleFullscreen();
     void togglePip();
+    void stopAndGoHome();
+    bool tabToCards(QObject *o, class QKeyEvent *k);
     /// Opens a pasted link; false if it is not one.
     bool openLink(const QString &text, bool newTab);
 

@@ -62,6 +62,11 @@ card, so a feed of hundreds stays light. On top of it:
 - **Previews** (`CardPreview`): resting on a card plays the real video in it, silently, one card at a time, at
   480p. Moving along the card's lower edge scrubs it, and opening it continues from where the preview got to.
   Turned off with `look/previews`.
+- **The keyboard**: Tab goes to the first card of a page. The card the keyboard is on rises like the one under the
+  pointer, and after a second of rest its preview plays. The arrows move it; Up and Down go on into the list above
+  or below, stopping at a "Show More" between them (Enter there fetches more and goes to the first new card).
+  Enter plays the card, and coming back to the page the keyboard is on that card again. Escape lets go, and moving
+  the pointer gives the risen card back to the pointer. All of it is in `VideoView` (`takeKeyboard()`, `crossTo()`).
 - **The card menu** (`CardMenu`): the small arrow on the card under the pointer drops down what can be done
   without opening the video, such as its transcript, its comments or a download (`look/cardMenu`).
 - **Dragging** a card to a new place, in a list that can be reordered such as the queue or a playlist
