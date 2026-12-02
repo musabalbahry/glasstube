@@ -22,6 +22,17 @@ public:
 
     static QRect removeRect(const QRect &item);
     static QRect thumbRect(VideoView::Layout l, const QRect &item);
+    /// A card under the pointer, or under the keyboard, rises: it grows by as much as fits into the space around it,
+    /// 7 % at most, so that it never lies over its neighbours' pictures and words or sticks out of the view.
+    /// `grow` is that share (0.05: 5 % larger); `shift` moves its center, a little up and away from an edge.
+    struct Lift
+    {
+        double grow = 0;
+        QPointF shift;
+    };
+    static Lift lifted(VideoView::Layout l, const QRect &item, const QRect &viewport);
+    /// Where the picture of a fully risen card is: the preview that plays there and the card's menu follow it.
+    static QRect liftedThumbRect(VideoView::Layout l, const QRect &item, const QRect &viewport);
 
 private:
     struct Card;

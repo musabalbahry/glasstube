@@ -70,7 +70,7 @@ void CardMenu::showFor(const QModelIndex &i)
         return;
     }
     m_index = i;
-    const QRect t = VideoDelegate::thumbRect(m_view->layout(), m_view->visualRect(i));
+    const QRect t = VideoDelegate::liftedThumbRect(m_view->layout(), m_view->visualRect(i), m_view->viewport()->rect());
     move(t.left() + 5, t.top() + 5); // the other corner has the preview's speaker
     show();
     raise();

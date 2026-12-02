@@ -1887,7 +1887,8 @@ private Q_SLOTS:
         QTRY_VERIFY_WITH_TIMEOUT(CardPreview::self().surface()->position() > 0.5, 6000);
         QVERIFY(CardPreview::self().surface()->muted()); // silent until asked
         QCOMPARE(w->windowHandle(), win);
-        QCOMPARE(CardPreview::self().surface()->geometry(), VideoDelegate::thumbRect(v->layout(), v->visualRect(i)));
+        // the card under the pointer has grown, and the preview is where its picture is now
+        QCOMPARE(CardPreview::self().surface()->geometry(), VideoDelegate::liftedThumbRect(v->layout(), v->visualRect(i), v->viewport()->rect()));
         shot(u"preview"_s);
         const QRect g = CardPreview::self().surface()->geometry();
         QVERIFY(CardPreview::self().click(QPoint(g.right() - 18, g.top() + 18))); // the speaker

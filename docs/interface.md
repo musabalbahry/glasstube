@@ -62,6 +62,9 @@ card, so a feed of hundreds stays light. On top of it:
 - **Previews** (`CardPreview`): resting on a card plays the real video in it, silently, one card at a time, at
   480p. Moving along the card's lower edge scrubs it, and opening it continues from where the preview got to.
   Turned off with `look/previews`.
+- **Rising**: the card under the pointer grows, by as much as fits into the space around it (7 % at most), so
+  that it never covers its neighbours or sticks out of the view (`VideoDelegate::lifted()`). It is painted last,
+  over the others (`VideoView::paintEvent`).
 - **The card menu** (`CardMenu`): the small arrow on the card under the pointer drops down what can be done
   without opening the video, such as its transcript, its comments or a download (`look/cardMenu`).
 - **Dragging** a card to a new place, in a list that can be reordered such as the queue or a playlist
