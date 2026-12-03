@@ -181,7 +181,7 @@ std::pair<QImage, QRect> TabPage::leaveVideo()
         } else if (!going || leave != "sound"_L1) {
             m_watch->surface()->setPaused(true);
             if (m_watch->isVisible() && m_watch->surface()->position() > 0) { // a paused one goes back into its card
-                frame = m_watch->surface()->grabFramebuffer();
+                frame = m_watch->surface()->grab();
                 from = QRect(m_watch->surface()->mapToGlobal(QPoint()), m_watch->surface()->size());
             }
         }

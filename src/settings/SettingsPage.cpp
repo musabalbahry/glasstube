@@ -194,6 +194,9 @@ void SettingsPage::addWatching()
     setting(tr("Play the next video when one ends"), Settings::Player::autoplay);
     choice(tr("Wait before the next one"), {{tr("3 seconds"), 3.0}, {tr("6 seconds"), 6.0}, {tr("10 seconds"), 10.0}}, Settings::Player::countdown.get(),
            [](const QVariant &v) { Settings::Player::countdown.set(v.toDouble()); });
+    choice(tr("HDR videos"),
+           {{tr("In HDR when the screen is in HDR mode"), u"auto"_s}, {tr("Always in HDR"), u"on"_s}, {tr("Never (play the SDR version)"), u"off"_s}},
+           Settings::Player::hdr.get(), [](const QVariant &v) { Settings::Player::hdr.set(v.toString()); });
     setting(tr("Show the most replayed parts above the seek bar"), Settings::Player::replayHeat);
     check(tr("Screenshots: also get the best quality there is"), Screenshot::best(), [](bool v) { Screenshot::setBest(v); });
     choice(tr("When I leave a playing video"), {{tr("Picture in Picture"), u"pip"_s}, {tr("Only its sound goes on"), u"sound"_s}, {tr("Pause it"), u"pause"_s}},

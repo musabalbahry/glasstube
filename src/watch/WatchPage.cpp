@@ -4,7 +4,6 @@
 #include "watch/WatchPage.h"
 
 #include "app/SignInDialog.h"
-#include "widgets/ActionButton.h"
 #include "cards/VideoModel.h"
 #include "cards/VideoView.h"
 #include "comments/CommentsDialog.h"
@@ -36,6 +35,7 @@
 #include "watch/QueuePanel.h"
 #include "watch/RatioBar.h"
 #include "watch/SplitBar.h"
+#include "widgets/ActionButton.h"
 #include "widgets/ChipBar.h"
 #include "widgets/EmptyState.h"
 #include "widgets/FlatButton.h"
@@ -74,6 +74,7 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QWheelEvent>
+#include <QWindow>
 
 #include <algorithm>
 using namespace Qt::StringLiterals;
@@ -96,6 +97,7 @@ WatchPage::WatchPage(QWidget *parent)
     m_sponsors = new SponsorSkipper(m_video, m_overlay);
     m_segmentPanel = new SegmentPanel(m_video, m_sponsors, m_overlay);
     m_video->installEventFilter(this); // keeps the overlay the size of the video
+    connect(m_video, &VideoSurface::overlayHostChanged, this, &WatchPage::moveOverlay);
     m_infoArea = new QScrollArea(this);
     seeThrough(m_infoArea);
     m_infoArea->setWidgetResizable(true);
@@ -231,7 +233,7 @@ void WatchPage::connectEndScreen()
     connect(m_video, &VideoSurface::endReached, this, [this] { ended(); });
     m_end = new EndScreen(m_overlay);
     connect(m_end, &EndScreen::play, this, [this](const Video &v) {
-        m_overlay->hold(m_video->grabFramebuffer());
+        m_overlay->hold(m_video->grab());
         Q_EMIT openVideo(v, false);
     });
     connect(m_end, &EndScreen::replay, this, [this] { m_video->setPaused(false); });
@@ -350,6 +352,8 @@ void WatchPage::setPip(bool on, bool byLeaving)
         m_overlay->setModes(m_theater, m_full);
     }
     relayout();
+    if (!on && m_hdrStream && VideoSurface::hdrPossible(m_video)) // Back in the tab, back to HDR
+        m_video->setHdrOutput(true);
 }
 
 QWidget *WatchPage::buildInfo()
@@ -963,7 +967,11 @@ void WatchPage::startStream(double at)
         if (id != video().id)
             return;
         Trace::mark("resolved");
-        const auto s = error.isEmpty() ? StreamResolver::streams(o, m_video->maxHeight()) : StreamResolver::Streams();
+        // On an HDR-capable window the HDR format is chosen and shown as HDR
+        const bool hdr = VideoSurface::hdrPossible(m_video);
+        const auto s = error.isEmpty() ? StreamResolver::streams(o, m_video->maxHeight(), hdr) : StreamResolver::Streams();
+        m_hdrStream = hdr && s.hdr;
+        m_video->setHdrOutput(m_hdrStream);
         if (!s.address.isEmpty()) {
             m_video->setStreams(s.video, s.audio);
             if (at > 0)
@@ -1139,7 +1147,7 @@ void WatchPage::ended()
     const auto &lib = Library::self();
     const bool queued = lib.queueAt() + 1 < lib.queue().size();
     if (queued && m_overlay->autoplay()) {
-        m_overlay->hold(m_video->grabFramebuffer());
+        m_overlay->hold(m_video->grab());
         playNext();
         return;
     }
@@ -1211,6 +1219,34 @@ void WatchPage::showEvent(QShowEvent *e)
 {
     GlassPane::showEvent(e);
     relayout();
+    // The window moved to another screen: HDR or not is decided anew
+    if (QWindow *w = window()->windowHandle()) {
+        disconnect(m_screenLink);
+        m_screenLink = connect(w, &QWindow::screenChanged, this, [this] { QTimer::singleShot(400, this, &WatchPage::recheckHdr); });
+    }
+}
+
+// The controls are drawn over the picture: in the video's widget, or, while HDR is shown, in the window the
+// surface keeps above its HDR picture (VideoSurface::overlayHost()).
+void WatchPage::moveOverlay()
+{
+    const bool shown = !m_overlay->isHidden();
+    m_overlay->setParent(m_video->overlayHost());
+    // That window takes no keyboard focus, so "focus on the player" means the picture's widget in the main window.
+    // Without it the focus stays on a list beside the video, and arrows, Home and End go there.
+    m_video->setFocusPolicy(Qt::ClickFocus);
+    m_overlay->setFocusProxy(m_video->hdrOutput() ? m_video : nullptr);
+    m_overlay->setGeometry(m_video->rect());
+    m_overlay->setVisible(shown);
+    m_overlay->raise();
+}
+
+void WatchPage::recheckHdr()
+{
+    if (!isVisible() || pip() || m_info.hdrHeights.isEmpty() || !YouTube::isReal(video().id) || m_video->source().isEmpty())
+        return;
+    if (VideoSurface::hdrPossible(m_video) != m_hdrStream)
+        startStream(m_video->position());
 }
 
 /// Labels when they fit, icons when they do not.

@@ -33,6 +33,36 @@ target_compile_options(glasstube_core PUBLIC -Wall -Wextra)
 target_link_libraries(glasstube_core PUBLIC
   Qt6::Widgets Qt6::OpenGLWidgets Qt6::Network Qt6::DBus KF6::WindowSystem KF6::ConfigCore PkgConfig::MPV)
 
+# HDR: asking the compositor whether a screen is in HDR mode (Wayland color management). Optional; without it
+# "HDR: automatic" never turns HDR on.
+pkg_check_modules(WAYLAND_CLIENT IMPORTED_TARGET wayland-client)
+pkg_check_modules(WAYLAND_PROTOCOLS wayland-protocols>=1.41)
+pkg_get_variable(WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
+find_program(WAYLAND_SCANNER wayland-scanner)
+set(GLASSTUBE_CM_XML ${WAYLAND_PROTOCOLS_DIR}/staging/color-management/color-management-v1.xml)
+if(WAYLAND_CLIENT_FOUND AND WAYLAND_SCANNER AND EXISTS ${GLASSTUBE_CM_XML})
+  enable_language(C)
+  set(GLASSTUBE_CM_H ${CMAKE_BINARY_DIR}/protocols/color-management-v1-client-protocol.h)
+  set(GLASSTUBE_CM_C ${CMAKE_BINARY_DIR}/protocols/color-management-v1-protocol.c)
+  file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/protocols)
+  add_custom_command(OUTPUT ${GLASSTUBE_CM_H} COMMAND ${WAYLAND_SCANNER} client-header ${GLASSTUBE_CM_XML} ${GLASSTUBE_CM_H} DEPENDS ${GLASSTUBE_CM_XML})
+  add_custom_command(OUTPUT ${GLASSTUBE_CM_C} COMMAND ${WAYLAND_SCANNER} private-code ${GLASSTUBE_CM_XML} ${GLASSTUBE_CM_C} DEPENDS ${GLASSTUBE_CM_XML})
+  target_sources(glasstube_core PRIVATE ${GLASSTUBE_CM_H} ${GLASSTUBE_CM_C})
+  set_source_files_properties(${GLASSTUBE_CM_C} PROPERTIES SKIP_AUTOMOC ON COMPILE_OPTIONS "-w")
+  target_include_directories(glasstube_core PRIVATE ${CMAKE_BINARY_DIR}/protocols)
+  target_compile_definitions(glasstube_core PRIVATE GLASSTUBE_COLOR_MANAGEMENT)
+  target_link_libraries(glasstube_core PUBLIC PkgConfig::WAYLAND_CLIENT)
+endif()
+
+# HDR on drivers where Qt cannot get a deep surface (NVIDIA): the HDR window makes its own EGL surface. Needs the
+# wl_surface of a Qt window, which only Qt's platform headers give. Optional; without it such drivers play SDR.
+pkg_check_modules(WAYLAND_EGL IMPORTED_TARGET wayland-egl egl)
+find_package(Qt6 QUIET COMPONENTS GuiPrivate)
+if(WAYLAND_CLIENT_FOUND AND WAYLAND_EGL_FOUND AND TARGET Qt6::GuiPrivate)
+  target_compile_definitions(glasstube_core PRIVATE GLASSTUBE_OWN_EGL)
+  target_link_libraries(glasstube_core PUBLIC PkgConfig::WAYLAND_CLIENT PkgConfig::WAYLAND_EGL Qt6::GuiPrivate)
+endif()
+
 add_executable(glasstube src/app/main.cpp)
 target_link_libraries(glasstube PRIVATE glasstube_core)
 

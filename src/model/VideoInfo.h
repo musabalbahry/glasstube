@@ -4,6 +4,7 @@
 #pragma once
 #include "model/Video.h"
 
+#include <QHash>
 #include <QMap>
 #include <QStringList>
 
@@ -15,6 +16,8 @@ struct VideoInfo
     qint64 likes = -1, dislikes = -1;
     QList<Chapter> chapters;
     QList<int> heights; // available, highest first
+    QList<int> hdrHeights; // Those of them that also come as HDR
+    QHash<int, int> fps; // Frames a second of each height, the most there is
     QStringList codecs; // av01, vp9, avc1
     QMap<QString, QString> subtitles; // code -> name; automatic ones end in "·auto"
     QMap<int, qint64> sizes; // rough bytes per height, video plus audio

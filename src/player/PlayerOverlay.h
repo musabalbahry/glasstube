@@ -12,6 +12,7 @@
 
 #include <QAbstractButton>
 #include <QElapsedTimer>
+#include <QHash>
 #include <QPainterPath>
 #include <QTimer>
 #include <QVariantAnimation>
@@ -209,7 +210,8 @@ private:
     QString m_offerText;
     std::function<void()> m_offerAction;
     QTimer m_offerTimer, m_spin;
-    QList<int> m_heights;
+    QList<int> m_heights, m_hdrHeights;
+    QHash<int, int> m_fps;
     Storyboard m_board;
     QImage m_held;
     double m_heldAlpha = 0;

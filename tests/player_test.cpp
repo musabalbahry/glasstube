@@ -877,6 +877,29 @@ private Q_SLOTS:
         disconnect(c);
         connect(&Links::self(), &Links::opened, w, [this](const Link &l, bool tab) { w->openLink(l.url, tab); });
     }
+    // An HDR window that gets no renderer must not leave the picture waiting forever: after three seconds the
+    // picture is back in the widget, and HDR is not tried again.
+    void hdrWindowWithoutRendererGoesBack()
+    {
+        if (QGuiApplication::platformName() != "wayland"_L1)
+            QSKIP("HDR output is for Wayland");
+        qputenv("GLASSTUBE_HDR", "1");
+        if (!VideoSurface::hdrPossible(v())) {
+            qunsetenv("GLASSTUBE_HDR");
+            QSKIP("no deep surface from this graphics driver");
+        }
+        qputenv("GLASSTUBE_HDR_DRIVER", "broken");
+        v()->setHdrOutput(true);
+        QVERIFY(v()->hdrOutput());
+        QTRY_VERIFY_WITH_TIMEOUT(!v()->hdrOutput(), 6000);
+        qunsetenv("GLASSTUBE_HDR_DRIVER");
+        QVERIFY(!VideoSurface::hdrPossible(v())); // not again, although "on" is still asked for
+        QVERIFY(!v()->grab().isNull()); // and the widget draws the picture again
+        VideoSurface::forgetHdrFailure();
+        QVERIFY(VideoSurface::hdrPossible(v()));
+        qunsetenv("GLASSTUBE_HDR");
+    }
+
     void addresses()
     {
         const auto kind = [](const char *s) { return Link::fromUrl(QString::fromLatin1(s)).kind; };

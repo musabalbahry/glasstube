@@ -289,6 +289,8 @@ void PlayerOverlay::setVideo(const Video &v, const QList<Chapter> &chapters)
     m_info = v;
     m_board = {};
     m_heights.clear();
+    m_hdrHeights.clear();
+    m_fps.clear();
     hideOffer();
     m_chapters = chapters;
     m_seek->setChapters(chapters);
@@ -320,6 +322,8 @@ void PlayerOverlay::setInfo(const VideoInfo &info)
     m_info = info.video;
     m_chapters = info.chapters;
     m_heights = info.heights;
+    m_hdrHeights = info.hdrHeights;
+    m_fps = info.fps;
     m_seek->setChapters(info.chapters);
     m_full_ = info;
     m_heat = info.heat;
@@ -1120,7 +1124,7 @@ void PlayerOverlay::mousePressEvent(QMouseEvent *e)
     if (m_isPip) {
         if (const auto edges = PipWindow::edgesAt(m_pressAt, size())) {
             m_pressed = false;
-            window()->windowHandle()->startSystemResize(edges);
+            m_video->window()->windowHandle()->startSystemResize(edges); // This may live in the overlay host
         }
         return; // dragging moves the window; no hold-for-2x here
     }
@@ -1159,7 +1163,7 @@ void PlayerOverlay::mouseMoveEvent(QMouseEvent *e)
     const QPoint p = e->position().toPoint();
     if (m_pressed && (p - m_pressAt).manhattanLength() > 6) {
         m_pressed = false;
-        window()->windowHandle()->startSystemMove();
+        m_video->window()->windowHandle()->startSystemMove();
         return;
     }
     const auto ed = PipWindow::edgesAt(p, size());

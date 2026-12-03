@@ -37,8 +37,12 @@ public:
         QString address, sound; // for mpv; `sound` when it is a stream of its own
         QString video, audio; // MediaCache keys, when served from there
         int size = 0; // of the picture, the shorter way
+        bool hdr = false; // the picture is an HDR format (only ever a stream of its own, never a combined one)
+        QString transfer; // its curve when hdr: "pq" (HDR10) or "hlg"
     };
-    static Streams streams(const QJsonObject &info, int maxHeight);
+    /// `preferHdr`: the caller will show the picture as HDR (VideoSurface::hdrPossible()), so of two formats of one
+    /// size the HDR one is taken. Without it the SDR one is, as it looks right on any screen.
+    static Streams streams(const QJsonObject &info, int maxHeight, bool preferHdr = false);
     /// The picture alone, from where it really is.
     struct Address
     {

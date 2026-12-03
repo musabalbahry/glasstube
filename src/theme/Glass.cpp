@@ -51,12 +51,20 @@ static bool blurAvailable()
 Glass *Glass::install(QWidget *window, bool enabled)
 {
     auto *g = new Glass(window);
-    if (!enabled)
-        return g;
-
     // Offscreen rendering (screenshots) has no compositor: stay solid there.
-    if (!blurAvailable())
-        return g;
+    if (!enabled || !blurAvailable()) {
+        // Solid, but on Wayland still a window WITH an alpha channel, painted fully opaque by the
+        // filter below. HDR video needs it: what is drawn over the picture lives in a window above it, and Qt gives
+        // that window a transparent buffer only inside a top-level that has one too.
+        if (QGuiApplication::platformName() == QLatin1String("wayland")) {
+            window->installEventFilter(g);
+            window->ensurePolished();
+            g->m_stylePaints = window->testAttribute(Qt::WA_TranslucentBackground); // a translucent Kvantum theme
+            if (!g->m_stylePaints)
+                window->setAttribute(Qt::WA_TranslucentBackground);
+        }
+        return g; // m_active stays false: layer() gives solid colors, no blur is asked for
+    }
 
     // Kvantum turns the attribute on itself while polishing, if its theme is translucent.
     window->ensurePolished();
@@ -97,7 +105,7 @@ QColor Glass::layer(const QPalette &p, QPalette::ColorRole role, qreal density) 
 
 void Glass::requestBlur()
 {
-    if (QWindow *w = m_window->windowHandle())
+    if (QWindow *w = m_window->windowHandle(); w && m_active)
         KWindowEffects::enableBlurBehind(w, m_amount > 0);
 }
 

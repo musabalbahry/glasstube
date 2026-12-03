@@ -174,6 +174,10 @@ private:
     PlayerOverlay *m_overlay;
     SponsorSkipper *m_sponsors;
     std::unique_ptr<PipWindow> m_pip;
+    QMetaObject::Connection m_screenLink;
+    void recheckHdr();
+    void moveOverlay();
+    bool m_hdrStream = false; // The stream playing is an HDR one, shown as HDR when it can be
     QLabel *m_away;
     QScrollArea *m_infoArea;
     QTabWidget *m_panel, *m_panel2;

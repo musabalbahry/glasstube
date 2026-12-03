@@ -223,13 +223,22 @@ int shortSide(const QJsonObject &f)
     return w > 0 && h > 0 ? qMin(w, h) : h;
 }
 
-/// Larger first, then smoother, then the newer codec; HDR last, since it shows washed out without an HDR screen.
-double videoScore(const QJsonObject &f)
+/// yt-dlp marks a format's dynamic range: "SDR", "HDR10", "HLG", ... Formats without the mark are SDR.
+bool isHdr(const QJsonObject &f)
+{
+    return f.contains("dynamic_range"_L1) && f["dynamic_range"_L1].toString() != "SDR"_L1;
+}
+
+/// Larger first, then smoother, then the newer codec. YouTube has an SDR and an HDR version of every size of an HDR
+/// video: the SDR one wins (HDR shows washed out when it is mapped down), unless `preferHdr` says that the picture will
+/// be shown as HDR; then the HDR one does. Either way the size counts for more: 4e3 and 5e3 are less than one step
+/// of size (1e4), so a larger SDR picture is never given up for a smaller HDR one.
+double videoScore(const QJsonObject &f, bool preferHdr)
 {
     const QString vc = f["vcodec"_L1].toString();
-    const bool hdr = f["dynamic_range"_L1].toString() != "SDR"_L1 && f.contains("dynamic_range"_L1);
+    const bool hdr = isHdr(f);
     const double codec = vc.startsWith("av01"_L1) ? 3 : vc.startsWith("vp"_L1) ? 2 : 1;
-    return shortSide(f) * 1e4 + f["fps"_L1].toDouble() * 10 + codec - (hdr ? 5e3 : 0) + f["tbr"_L1].toDouble() * 1e-6;
+    return shortSide(f) * 1e4 + f["fps"_L1].toDouble() * 10 + codec + (hdr ? (preferHdr ? 4e3 : -5e3) : 0) + f["tbr"_L1].toDouble() * 1e-6;
 }
 
 /// The video's own language first; dynamic range compression ("DRC") last, since it flattens the sound.
@@ -239,7 +248,7 @@ double audioScore(const QJsonObject &f)
     return f["language_preference"_L1].toDouble() * 1e6 + (drc ? -1e5 : 0) + f["abr"_L1].toDouble(f["tbr"_L1].toDouble());
 }
 
-Chosen chooseFrom(const QJsonArray &formats, int maxHeight, const QSet<QString> &skip)
+Chosen chooseFrom(const QJsonArray &formats, int maxHeight, const QSet<QString> &skip, bool preferHdr)
 {
     Chosen c;
     for (const auto &fv : formats) {
@@ -253,7 +262,7 @@ Chosen chooseFrom(const QJsonArray &formats, int maxHeight, const QSet<QString> 
         if (hasV && maxHeight > 0 && shortSide(f) > maxHeight)
             continue;
         if (hasV) {
-            const double score = videoScore(f);
+            const double score = videoScore(f, preferHdr);
             if (score > (hasA ? c.bestBoth : c.bestVideo)) {
                 (hasA ? c.bestBoth : c.bestVideo) = score;
                 (hasA ? c.both : c.video) = f;
@@ -270,16 +279,16 @@ Chosen chooseFrom(const QJsonArray &formats, int maxHeight, const QSet<QString> 
 }
 
 /// Formats YouTube kept refusing lately are left out, as long as another of the same kind is there.
-Chosen choose(const QJsonArray &formats, int maxHeight, const QString &id)
+Chosen choose(const QJsonArray &formats, int maxHeight, const QString &id, bool preferHdr)
 {
     QSet<QString> refused;
     for (const auto &fv : formats)
         if (const QString fid = fv.toObject()["format_id"_L1].toString(); MediaCache::self().refused(id + '/'_L1 + fid))
             refused.insert(fid);
-    Chosen c = chooseFrom(formats, maxHeight, refused);
+    Chosen c = chooseFrom(formats, maxHeight, refused, preferHdr);
     if (refused.isEmpty())
         return c;
-    const Chosen any = chooseFrom(formats, maxHeight, {});
+    const Chosen any = chooseFrom(formats, maxHeight, {}, preferHdr);
     if (c.video.isEmpty() && c.both.isEmpty()) {
         c.video = any.video, c.bestVideo = any.bestVideo;
         c.both = any.both, c.bestBoth = any.bestBoth;
@@ -290,7 +299,7 @@ Chosen choose(const QJsonArray &formats, int maxHeight, const QString &id)
 }
 }
 
-StreamResolver::Streams StreamResolver::streams(const QJsonObject &info, int maxHeight)
+StreamResolver::Streams StreamResolver::streams(const QJsonObject &info, int maxHeight, bool preferHdr)
 {
     if (info["is_live"_L1].toBool() || info["live_status"_L1].toString() == "is_upcoming"_L1)
         return {};
@@ -303,7 +312,7 @@ StreamResolver::Streams StreamResolver::streams(const QJsonObject &info, int max
         }
         return s;
     }
-    const Chosen c = choose(info["formats"_L1].toArray(), maxHeight, info["id"_L1].toString());
+    const Chosen c = choose(info["formats"_L1].toArray(), maxHeight, info["id"_L1].toString(), preferHdr);
     Streams out;
     const QString id = info["id"_L1].toString(), agent = userAgent(info);
     const auto cached = [&](const QJsonObject &f) { // served from the media cache, so playback can start from what is already fetched
@@ -313,7 +322,11 @@ StreamResolver::Streams StreamResolver::streams(const QJsonObject &info, int max
     if (!c.video.isEmpty() && (!c.audio.isEmpty() || c.both.isEmpty())) { // separate picture and sound; some have no sound at all
         out.address = cached(c.video);
         out.video = out.address.mid(5);
-        out.size = int(c.bestVideo / 1e4);
+        out.size = shortSide(c.video);
+        if (isHdr(c.video)) { // the caller shows it as HDR, or lets mpv map it down
+            out.hdr = true;
+            out.transfer = c.video["dynamic_range"_L1].toString() == "HLG"_L1 ? u"hlg"_s : u"pq"_s;
+        }
         if (!c.audio.isEmpty()) {
             out.sound = cached(c.audio);
             out.audio = out.sound.mid(5);

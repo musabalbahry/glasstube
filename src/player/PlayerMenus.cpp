@@ -125,8 +125,16 @@ void PlayerOverlay::addQualityMenu(QMenu *quality)
     auto *group = new QActionGroup(quality);
     QList<int> heights = m_heights;
     heights.prepend(0); // 0: the best there is
+    // When this window shows HDR, the sizes that come as HDR say so, as on youtube.com:
+    // choosing one of them is choosing HDR.
+    const bool hdrShown = !m_hdrHeights.isEmpty() && VideoSurface::hdrPossible(m_video);
     for (int h : std::as_const(heights)) {
-        const QString name = h == 0 ? tr("Best") : h >= 2160 ? tr("%1p (4K)").arg(h) : u"%1p"_s.arg(h);
+        const bool hdr = hdrShown && (h == 0 ? m_hdrHeights.contains(m_heights.first()) : m_hdrHeights.contains(h));
+        // As on youtube.com: "1080p60" when it is smoother than the usual 24 to 30 frames a second, else "1080p".
+        const QString size = m_fps.value(h) >= 48 ? u"%1p%2"_s.arg(h).arg(m_fps.value(h)) : u"%1p"_s.arg(h);
+        QString name = h == 0 ? tr("Best") : h >= 2160 ? tr("%1 (4K)").arg(size) : size;
+        if (hdr)
+            name = h == 0 ? tr("Best (HDR)") : h >= 2160 ? tr("%1 HDR (4K)").arg(size) : tr("%1 HDR").arg(size);
         QAction *a = addChoice(quality, group, name, h == m_video->maxHeight());
         connect(a, &QAction::triggered, m_video, [v = m_video, h] {
             Settings::Player::quality.set(h); // kept for the next videos

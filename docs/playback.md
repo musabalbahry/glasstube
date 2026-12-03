@@ -65,8 +65,10 @@ headers it must be fetched with.
 `StreamResolver::streams(info, maxHeight)` picks among the formats that can be fetched over HTTPS:
 
 - **Picture**: not larger than the size asked for, measured on the short side, so a 1080 × 1920 Short counts as
-  1080p. Then the larger, then the higher frame rate, then the newer codec: AV1 over VP9 over H.264. HDR comes
-  last, since it looks washed out on a screen that is not HDR.
+  1080p. Then the larger, then the higher frame rate, then the newer codec: AV1 over VP9 over H.264. Of an HDR
+  video YouTube has an SDR and an HDR version in every size. The SDR one is taken, since HDR looks washed out when
+  it is mapped down, unless the picture will be shown as HDR (see [HDR](#hdr)): then `preferHdr` is passed and the
+  HDR one is taken. A larger SDR picture is never given up for a smaller HDR one.
 - **Sound**: the video's own language first; "DRC" (dynamic range compressed) tracks last, since they flatten the
   sound; then the higher bit rate.
 - Separate picture and sound are preferred, both served from `MediaCache`. A format with both is used only when
@@ -137,6 +139,61 @@ decoding its picture and keeps its sound, freeing resources for the visible page
 A screenshot (`S`) saves the decoded picture without anything drawn over it. With **best quality** on (the
 default), the same moment is then fetched again in the best quality there is and saved from that.
 
+## HDR
+
+An HDR video is shown as HDR when the "HDR videos" setting allows it (`player/hdr`: `auto`, `on`, `off`) and, on
+`auto`, the screen the window is on is in HDR mode. `VideoSurface::hdrPossible()` answers that before a stream is
+chosen; the watch page passes it to `StreamResolver::streams()` as `preferHdr` and tells the surface with
+`setHdrOutput()`. Card previews, Shorts and screenshots always take the SDR version.
+
+**Is the screen in HDR mode?** Qt cannot say, so `HdrScreen::of()` asks the compositor over the Wayland color
+management protocol (`wp_color_management_v1`) for the screen's luminances. In HDR mode the brightest a screen shows
+is well above its plain white (KWin: 980 and 191 nits); in SDR mode the two are equal (200 and 200). The same number
+is given to mpv as `target-peak`, so that it maps brighter parts of a video down to what the screen can show.
+
+**Showing it.** A `QOpenGLWidget` is composited into its window's 8-bit sRGB picture, so the widget cannot show HDR.
+Instead the surface puts two windows of its own over itself, children of the top-level window:
+
+1. the HDR window, a `QOpenGLWindow` with 10 bits a channel and the color space BT.2020/PQ. Qt tells the compositor
+   what the pixels mean, and the compositor shows them as HDR beside the sRGB interface. mpv renders into it with
+   `target-prim=bt.2020`, `target-trc=pq`.
+2. the overlay host, a transparent sRGB window above it. The player's controls and captions are moved into it
+   (`VideoSurface::overlayHost()`, `overlayHostChanged()`); as widgets of the main window they would be under the
+   picture.
+
+Three things that were learned the hard way:
+
+- `QWidget::createWindowContainer()` is not used. It turns every ancestor of the picture into a native window, and
+  repainting all of those brought the picture down to 5 to 10 frames a second. The two windows are children of the
+  top-level's `QWindow` and are placed by hand (`attachHdr()`, `placeHdr()`).
+- The overlay host only gets a transparent buffer when the top-level window has an alpha channel, so
+  `Glass::install()` gives it one on Wayland even when the glass is off (it is then painted solid).
+- Not every graphics driver has a surface with 10 or more bits a channel. NVIDIA's has none for a Wayland
+  window: Qt finds no EGL config, the window gets no OpenGL context, and the picture would wait forever. So
+  `HdrVideoWindow::deepFormat()` tries first (10 bits, then 16) with a context of its own, and without such a format
+  Qt's HDR window is not used (see the next point; with neither, `hdrPossible()` says no and SDR plays as before).
+- Where Qt has no deep format, `HdrEglWindow` is the HDR window instead. NVIDIA's EGL has a window config with
+  16-bit floats, but `QSurfaceFormat` cannot ask for floats, so Qt never finds it. `HdrEglWindow` is a plain `QWindow`
+  that Qt still places and tags BT.2020/PQ; on its `wl_surface` it creates its own EGL surface and context with the
+  float config, swaps without waiting and draws the next frame from the surface's frame callback. Qt does not know
+  that context: `PlainGl` looks the few OpenGL calls up by name, and mpv is told `dither-depth=no` (it cannot tell
+  how deep a float surface is and would round to 8 bits). It is optional at build time (needs wayland-egl and Qt's
+  platform headers, `GLASSTUBE_OWN_EGL`); `GLASSTUBE_HDR_EGL=1` picks it on any driver, for trying it out.
+- For the tests, `GLASSTUBE_HDR_DRIVER=none` stands in for a driver without any deep surface and `=broken` for
+  one whose HDR window gets no renderer: `noHdrWithoutAnHdrScreen` and `hdrWindowWithoutRendererGoesBack` see
+  both ways back to SDR with them.
+- A 10-bit surface has no alpha channel here (Qt gets `XR30` from EGL whatever is asked for), so the HDR picture has
+  square corners.
+
+mpv has one renderer, bound to one OpenGL context. Changing between the widget and the HDR window frees it in one
+context and creates it in the other; in the middle of a file mpv then drops the picture ("Video: no video"), and
+the video track is selected again to bring it back. Picture in picture keeps HDR: the two windows move to the
+picture-in-picture window with the surface.
+
+Screenshots and thumbnails of an HDR picture are rendered at 16 bits and mapped to sRGB (`pqToSrgb()` in
+`VideoSurface.cpp`). The player's menu says what is happening: `SDR`, `HDR`, or `HDR → SDR` when an HDR stream is
+being mapped down. The Quality menu marks the sizes that come as HDR.
+
 ## Environment variables for debugging
 
 | Variable | Effect |
@@ -144,3 +201,5 @@ default), the same moment is then fetched again in the best quality there is and
 | `GLASSTUBE_TRACE=1` | Prints the milliseconds from a click to the streams being known (`resolved`) and to the first picture (`picture`) |
 | `GLASSTUBE_MPV=key=value,…` | Extra mpv options, set after GlassTube's own |
 | `GLASSTUBE_MUTE=1` | No sound (`ao=null`), as the tests use |
+| `GLASSTUBE_HDR=1` or `=0` | HDR always or never, whatever the "HDR videos" setting says |
+| `GLASSTUBE_HDR_PEAK=nits` | The brightness mpv maps an HDR picture to, instead of what the screen reports |

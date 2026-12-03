@@ -222,6 +222,9 @@ void readFormats(VideoInfo &i, const QJsonObject &o)
         if (vc != "none"_L1 && !vc.isEmpty() && h >= 144) {
             if (!i.heights.contains(h))
                 i.heights << h;
+            i.fps[h] = qMax(i.fps.value(h), qRound(f["fps"_L1].toDouble()));
+            if (f.contains("dynamic_range"_L1) && f["dynamic_range"_L1].toString() != "SDR"_L1 && !i.hdrHeights.contains(h))
+                i.hdrHeights << h;
             video[h] = qMax(video[h], size);
             const QString codec = vc.startsWith("av01"_L1) ? u"AV1"_s : vc.startsWith("vp"_L1) ? u"VP9"_s : vc.startsWith("avc"_L1) ? u"H.264"_s : QString();
             if (!codec.isEmpty() && !i.codecs.contains(codec))

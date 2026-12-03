@@ -14,9 +14,21 @@ class QOpenGLShaderProgram;
 class QOpenGLVertexArrayObject;
 struct mpv_handle;
 struct mpv_render_context;
+class HdrTarget;
 
 /// libmpv drawn into a QOpenGLWidget. Always opaque, even in a translucent window.
 /// mpv itself starts on first show, so background tabs cost nothing until visited.
+///
+/// HDR. A QOpenGLWidget is composited into its window's 8-bit sRGB picture, so through it an HDR video can only be
+/// shown tone-mapped. To show it as HDR the surface puts two windows of its own on top of itself, both children of
+/// the top-level window and placed by hand where the widget is:
+///   1. the HDR window: 10 bits a channel, tagged BT.2020/PQ; mpv draws into it and the compositor shows it as HDR
+///      next to the sRGB interface around it (Wayland color management);
+///   2. the overlay host: a transparent sRGB window above the first. Whatever is drawn over the picture (the player's
+///      controls, captions) has to live in it, see overlayHost(): a widget of the main window would be UNDER the picture.
+/// The widget itself then paints nothing. This needs Wayland, and a top-level window with an alpha channel (Glass sees
+/// to that), because Qt only gives the overlay host a transparent buffer inside such a window.
+/// docs/playback.md has the whole story.
 class VideoSurface : public QOpenGLWidget
 {
     Q_OBJECT
@@ -44,7 +56,26 @@ public:
     /// Who decodes: "nvdec", "vaapi", … or empty for the processor. And what: "av1 1920x1080 60 fps".
     QString gpuDecoder() const;
     QString videoFacts() const;
+    /// What is really happening, for the player's menu: "SDR", "HDR" (an HDR stream shown as HDR) or
+    /// "HDR → SDR" (an HDR stream that mpv maps down, because it cannot be shown as HDR here).
+    QString dynamicRange() const;
     QString property(const char *name) const;
+    /// Whether a video in the window of `in` would be shown as HDR now: the "HDR videos" setting allows it
+    /// (GLASSTUBE_HDR=1 or =0 overrides the setting), the platform can do it, and on "automatic" the screen the window
+    /// is on is in HDR mode. Ask before choosing a stream: StreamResolver takes the HDR format only when this says yes.
+    static bool hdrPossible(const QWidget *in);
+    /// An HDR window that got no renderer turns HDR off until the app is started again; this turns it back on.
+    /// For the tests, which share one process.
+    static void forgetHdrFailure();
+    /// Call before open(): the stream that follows is an HDR one and is to be shown as HDR (see the class comment),
+    /// or it is not. Switching in the middle of a file works too.
+    void setHdrOutput(bool on);
+    bool hdrOutput() const { return m_hdrOut; }
+    /// The parent for anything drawn over the picture: this widget, or the overlay host while HDR is shown.
+    /// overlayHostChanged() says when to move there or back.
+    QWidget *overlayHost();
+    /// The picture as it is shown now, in sRGB: grabFramebuffer(), or what the HDR window shows, mapped down.
+    QImage grab();
     QString error() const { return m_error; }
     void setMaxHeight(int h); // 0 = best; for links
     int maxHeight() const { return m_maxHeight; }
@@ -103,6 +134,7 @@ Q_SIGNALS:
     void qualityRequested(int height);
     void subtitlesWanted();
     void lookChanged();
+    void overlayHostChanged(); // what is drawn over the picture has to move into overlayHost() now
 
 protected:
     void initializeGL() override;
@@ -110,10 +142,28 @@ protected:
     void resizeEvent(QResizeEvent *e) override;
     void showEvent(QShowEvent *e) override;
     void hideEvent(QHideEvent *e) override;
+    bool event(QEvent *e) override;
 
 private:
     void updateAwake(); // keeps the screen on while a video plays where it can be seen
     bool m_keepsAwake = true;
+    // HDR (see the class comment). mpv has one renderer (m_render), and it belongs to one OpenGL context: the
+    // widget's, or the HDR window's while m_hdrOut. Changing over frees it in one and creates it in the other.
+    bool m_hdrOut = false; // the picture is drawn by m_hdrWin, as HDR
+    bool m_hdrWish = false; // setHdrOutput(true) came before mpv was started; initializeGL() acts on it
+    bool m_revive = false; // the renderer was swapped in the middle of a file: mpv has to take up the picture again
+    HdrTarget *m_hdrWin = nullptr; // both are made on first use and only hidden afterwards
+    QWidget *m_overHost = nullptr;
+    void enterHdr();
+    void leaveHdr();
+    void makeHdrWindows();
+    void tellMpvTheTarget(); // BT.2020/PQ while HDR is shown, mpv's own choice otherwise
+    void attachHdr(); // makes the two windows children of the top-level this widget is in now, and shows them
+    void placeHdr(); // puts them where this widget is
+    void createRender(); // mpv's renderer, in the context that is current
+    bool renderCurrent(); // makes the context that owns m_render current; false if there is none
+    void renderDone();
+    void paintHdr(int fbo, int w, int h); // the HDR window's paintGL()
     void start();
     void load();
     void drainEvents();
@@ -122,10 +172,14 @@ private:
     void updateMask();
 
     void cutCorners(const QSize &pixels, qreal dpr);
+    void cutCornersWith(std::unique_ptr<QOpenGLShaderProgram> &cut, std::unique_ptr<QOpenGLVertexArrayObject> &vao, const QSize &pixels, qreal dpr);
+    std::unique_ptr<QOpenGLShaderProgram> m_cutHdr; // the same, in the HDR window's context
+    std::unique_ptr<QOpenGLVertexArrayObject> m_vaoHdr;
     void set(const char *property, const QByteArray &value);
     void applyLook();
     Look m_look;
     QImage renderOnce(const QSize &size);
+    QImage renderOncePlain(const QSize &size);
     bool m_shooting = false;
     void command(std::initializer_list<QByteArray> args);
 
