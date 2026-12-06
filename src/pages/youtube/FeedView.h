@@ -46,6 +46,8 @@ public:
     std::function<void()> afterFirst; // once, when the first rows are there
     std::function<void()> afterFailure; // once, when there will be none
     std::function<bool(const FeedGroup &)> onShorts; // true: taken care of
+    /// Answers a group's continuation instead of the engine (tests, feeds kept on this machine).
+    std::function<QList<FeedGroup>(const QString &handle)> moreOf;
 
     Shelf *shelf(const QString &title, VideoView::Layout layout);
 
@@ -59,6 +61,8 @@ private:
     void row(const FeedGroup &g);
 
     void add(QList<FeedGroup> groups);
+    void showMoreFor(const FeedGroup &g, VideoView *v);
+    void moreGroups(const QString &handle, QObject *owner, std::function<void(QList<FeedGroup>)> got, std::function<void(QString)> done);
 
     void loadMore();
 

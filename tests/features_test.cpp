@@ -3,6 +3,9 @@
 
 // Shorts, what follows a video, previews, sessions, notifications, picks, transcripts, downloads, chat, comments.
 #include "app/MainWindow.h"
+#include "pages/Page.h"
+#include "pages/youtube/FeedView.h"
+#include "theme/Metrics.h"
 #include "app/TabPage.h"
 #include "cards/CardMenu.h"
 #include "cards/CardPainting.h"
@@ -124,6 +127,44 @@ class FeaturesTest : public QObject
     ShortsView *shorts() { return w->page()->currentWidget()->findChild<ShortsView *>(); }
 
 private Q_SLOTS:
+    // A home group comes with a few videos; a wide window fits more side by side. The list asks for the rest by itself
+    // until its first row is full, and leaves a narrow list as it came. (Small cards: the test screen is 1600 wide.)
+    void wideRowsFillThemselves()
+    {
+        auto *page = qobject_cast<Page *>(w->page()->currentWidget());
+        QVERIFY(page);
+        const auto group = [](int n) {
+            FeedGroup g;
+            g.handle = u"g"_s;
+            g.more = true;
+            for (int i = 0; i < n; ++i)
+                g.items << vid(u"w"_s + QString::number(i), u"Channel"_s);
+            return g;
+        };
+        Metrics::setCardScale(0.6);
+        for (const int width : {1500, 500}) {
+            int asked = 0;
+            auto feed = std::make_unique<FeedView>(page, VideoView::Grid, FeedView::Titles);
+            feed->moreOf = [&](const QString &) { ++asked; return QList<FeedGroup> {group(5)}; };
+            feed->resize(width, 700);
+            feed->show();
+            QVERIFY(QTest::qWaitForWindowExposed(feed.get()));
+            feed->put({group(5)});
+            auto *view = feed->findChild<VideoView *>();
+            QVERIFY(view);
+            QTRY_VERIFY(view->width() >= feed->width() - 80); // laid out
+            if (width > 1000) {
+                QTRY_VERIFY(view->model()->rowCount() >= view->columns());
+                QVERIFY2(view->columns() > 5, qPrintable(QString::number(view->columns())));
+                QVERIFY(asked > 0);
+            } else {
+                QTest::qWait(300);
+                QCOMPARE(asked, 0);
+                QCOMPARE(view->model()->rowCount(), 5);
+            }
+        }
+        Metrics::setCardScale(1);
+    }
     void initTestCase()
     {
         std::setlocale(LC_NUMERIC, "C");

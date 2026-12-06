@@ -30,6 +30,8 @@ public:
     VideoView(Layout layout, QWidget *parent = nullptr);
 
     Layout layout() const { return m_layout; }
+    /// How many cards sit side by side at the current width (1 for Compact).
+    int columns() const { return m_columns; }
     class VideoModel *videoModel() const;
     /// Grow to show every item instead of scrolling (inside a scrolling page).
     void setFitContents(bool on);
@@ -43,6 +45,7 @@ public:
     void setModel(QAbstractItemModel *m) override;
 
 Q_SIGNALS:
+    void columnsChanged(); // the width now fits a different number of cards
     void openVideo(const Video &v, bool newTab);
     void rowOpened(int row); // just before openVideo
     void removeRequested(int row);
@@ -86,6 +89,7 @@ private:
     double m_shimmer = 0;
     Layout m_layout;
     bool m_fit = false, m_shelf = false;
+    int m_columns = 1;
     Spring m_slide {0, 170, 26};
     class QTimer *m_hover, *m_preview;
     QPersistentModelIndex m_hovered;
