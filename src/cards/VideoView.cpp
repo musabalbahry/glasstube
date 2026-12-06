@@ -27,6 +27,7 @@
 #include "youtube/StreamResolver.h"
 #include "youtube/YouTube.h"
 
+#include <QAbstractButton>
 #include <QClipboard>
 #include <QContextMenuEvent>
 #include <QGuiApplication>
@@ -35,6 +36,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPointer>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QTextLayout>
@@ -43,6 +45,9 @@
 #include <cmath>
 
 using namespace Qt::StringLiterals;
+
+static QPointer<VideoView> s_returnTo; // Where Enter was pressed, and on which card
+static int s_returnRow = -1;
 
 VideoView::VideoView(Layout layout, QWidget *parent)
     : QListView(parent)
@@ -233,6 +238,8 @@ void VideoView::wheelEvent(QWheelEvent *e)
 void VideoView::currentChanged(const QModelIndex &now, const QModelIndex &before)
 {
     QListView::currentChanged(now, before);
+    if (m_keyboard && hasFocus())
+        rise(now);
     if (!m_fit || !now.isValid())
         return;
     for (QWidget *w = parentWidget(); w; w = w->parentWidget())
@@ -255,6 +262,8 @@ void VideoView::resizeEvent(QResizeEvent *e)
 void VideoView::mouseMoveEvent(QMouseEvent *e)
 {
     QListView::mouseMoveEvent(e);
+    m_keyboard = false; // the pointer has it again
+    m_preview->setInterval(420);
     const QModelIndex i = indexAt(e->position().toPoint());
     if (i == m_hovered)
         CardPreview::self().hover(e->position().toPoint());
@@ -282,6 +291,8 @@ void VideoView::mouseMoveEvent(QMouseEvent *e)
 void VideoView::leaveEvent(QEvent *e)
 {
     QListView::leaveEvent(e);
+    if (m_keyboard) // the risen card is the keyboard's; the pointer leaving changes nothing
+        return;
     m_hover->stop();
     leaveHover();
     animate();
@@ -300,6 +311,255 @@ void VideoView::leaveHover()
     m_lift.snap(0);
     m_tiltX.target = m_tiltY.target = 0;
     m_hovered = QModelIndex();
+}
+
+// The card the keyboard is on rises like the one under the pointer, and after a second of
+// rest its preview plays.
+void VideoView::rise(const QModelIndex &i)
+{
+    if (i == m_hovered && m_lift.target == 1)
+        return;
+    leaveHover();
+    m_hovered = i;
+    m_lift.target = i.isValid() ? 1 : 0;
+    animate();
+    if (i.isValid()) {
+        m_hover->start();
+        m_preview->start();
+    }
+}
+
+void VideoView::takeKeyboard(const QModelIndex &i)
+{
+    m_keyboard = true;
+    m_preview->setInterval(1000);
+    setFocus(Qt::OtherFocusReason);
+    if (currentIndex() != i)
+        setCurrentIndex(i);
+    rise(i);
+    // currentChanged() only scrolls when the card changed
+    if (m_fit && i.isValid())
+        for (QWidget *w = parentWidget(); w; w = w->parentWidget())
+            if (auto *area = qobject_cast<QScrollArea *>(w)) {
+                const QRect r = visualRect(i);
+                const QPoint c = viewport()->mapTo(area->widget(), r.center());
+                area->ensureVisible(c.x(), c.y(), 0, r.height() / 2 + 40);
+                break;
+            }
+}
+
+void VideoView::focusInEvent(QFocusEvent *e)
+{
+    QListView::focusInEvent(e);
+    if ((e->reason() == Qt::TabFocusReason || e->reason() == Qt::BacktabFocusReason) && model() && model()->rowCount() > 0) {
+        m_keyboard = true;
+        m_preview->setInterval(1000);
+        const QModelIndex i = currentIndex().isValid() ? currentIndex() : model()->index(e->reason() == Qt::TabFocusReason ? 0 : model()->rowCount() - 1, 0);
+        if (currentIndex() != i)
+            setCurrentIndex(i);
+        rise(i);
+    }
+}
+
+void VideoView::showEvent(QShowEvent *e)
+{
+    QListView::showEvent(e);
+    if (s_returnTo != this)
+        return;
+    s_returnTo = nullptr;
+    QTimer::singleShot(0, this, [this, row = s_returnRow] { // once the page is laid out
+        if (isVisible() && model() && model()->rowCount() > 0)
+            takeKeyboard(model()->index(qBound(0, row, model()->rowCount() - 1), 0));
+    });
+}
+
+void VideoView::focusOutEvent(QFocusEvent *e)
+{
+    QListView::focusOutEvent(e);
+    if (m_keyboard && e->reason() != Qt::PopupFocusReason && e->reason() != Qt::ActiveWindowFocusReason) {
+        m_keyboard = false;
+        m_hover->stop();
+        leaveHover();
+        animate();
+    }
+}
+
+/// Every list of cards on the page `w` is on: the nearest scrolling page around it, else its window.
+static QList<VideoView *> listsOnPageOf(const QWidget *w)
+{
+    const QWidget *root = w->window();
+    for (const QWidget *p = w->parentWidget(); p; p = p->parentWidget())
+        if (auto *area = qobject_cast<const QScrollArea *>(p); area && area->widget()) {
+            root = area->widget();
+            break;
+        }
+    QList<VideoView *> out;
+    for (VideoView *o : root->findChildren<VideoView *>())
+        if (o->isVisibleTo(root) && o->isEnabled() && o->model() && o->model()->rowCount() > 0)
+            out << o;
+    return out;
+}
+
+// "Show More" under a list of cards is a stop of its own between two lists.
+namespace
+{
+int s_column = 0; // where the keyboard's column is on the screen, kept while it is on a button
+
+/// In `best`'s row nearest to where the keyboard comes from, the card closest to straight above or below.
+bool landOn(VideoView *best, int dy, int x)
+{
+    const int n = best->model()->rowCount();
+    const int edgeRow = dy > 0 ? 0 : n - 1;
+    const int rowY = best->visualRect(best->model()->index(edgeRow, 0)).center().y();
+    QModelIndex to;
+    int off = 0;
+    for (int k = edgeRow; k >= 0 && k < n; k += dy) {
+        const QModelIndex i = best->model()->index(k, 0);
+        const QRect r = best->visualRect(i);
+        if (qAbs(r.center().y() - rowY) > r.height() / 2)
+            break;
+        const int d = qAbs(best->viewport()->mapToGlobal(r.center()).x() - x);
+        if (!to.isValid() || d < off) {
+            to = i;
+            off = d;
+        }
+    }
+    if (!to.isValid())
+        return false;
+    best->takeKeyboard(to);
+    return true;
+}
+
+QRect onScreen(const QWidget *w)
+{
+    return {w->mapToGlobal(QPoint(0, 0)), w->size()};
+}
+
+/// The nearest list of cards above (dy < 0) or below a place on the screen, among those on the page of `near`.
+VideoView *nextList(const QList<VideoView *> &lists, const VideoView *self, int dy, const QPoint &from, bool sameColumn)
+{
+    VideoView *best = nullptr;
+    int bestGap = 0;
+    for (VideoView *o : lists) {
+        if (o == self)
+            continue;
+        const QRect g = onScreen(o);
+        const int gap = dy > 0 ? g.top() - from.y() : from.y() - g.bottom();
+        if (gap > 0 && (!sameColumn || (g.left() <= from.x() && g.right() >= from.x())) && (!best || gap < bestGap)) {
+            best = o;
+            bestGap = gap;
+        }
+    }
+    return best;
+}
+
+/// On a button reached with the arrows: Up and Down go on to the cards, Enter presses it.
+class ButtonKeys : public QObject
+{
+public:
+    using QObject::QObject;
+    static ButtonKeys &self()
+    {
+        static ButtonKeys k;
+        return k;
+    }
+    bool eventFilter(QObject *o, QEvent *e) override
+    {
+        auto *b = qobject_cast<QAbstractButton *>(o);
+        if (!b || e->type() != QEvent::KeyPress)
+            return false;
+        const QList<VideoView *> lists = listsOnPageOf(b);
+        const QPoint from(s_column, onScreen(b).center().y());
+        switch (static_cast<QKeyEvent *>(e)->key()) {
+        case Qt::Key_Up:
+        case Qt::Key_Down: { // an arrow never leaves the cards by itself, so it counts as used either way
+            const int dy = static_cast<QKeyEvent *>(e)->key() == Qt::Key_Down ? 1 : -1;
+            if (VideoView *v = nextList(lists, nullptr, dy, from, false))
+                landOn(v, dy, s_column);
+            return true;
+        }
+        case Qt::Key_Return:
+        case Qt::Key_Enter:
+            pressFor(b, nextList(lists, nullptr, -1, from, false));
+            return true;
+        case Qt::Key_Escape:
+            b->clearFocus();
+            return true;
+        default:
+            return false;
+        }
+    }
+
+private:
+    /// Presses "Show More" for the list above it. The button turns itself off while it loads and would hand the
+    /// keyboard to whatever comes next, so the keyboard waits on the list's last card and goes to the first new
+    /// one when the cards arrive.
+    static void pressFor(QAbstractButton *b, VideoView *above)
+    {
+        if (above) {
+            const int before = above->model()->rowCount();
+            QObject::connect(
+                above->model(), &QAbstractItemModel::rowsInserted, above,
+                [above, before] {
+                    if (above->model()->rowCount() > before)
+                        above->takeKeyboard(above->model()->index(before, 0));
+                },
+                Qt::SingleShotConnection);
+            above->takeKeyboard(above->model()->index(before - 1, 0));
+        }
+        b->click();
+    }
+};
+}
+
+bool VideoView::crossTo(int dy)
+{
+    const QPoint here = viewport()->mapToGlobal(visualRect(currentIndex()).center());
+    VideoView *best = nextList(listsOnPageOf(this), this, dy, here, true);
+    // a button with words between this list and the next, placed beside them in the page ("Show More")
+    QAbstractButton *stop = nullptr;
+    const QRect mine = onScreen(this);
+    if (parentWidget())
+        for (QAbstractButton *b : parentWidget()->findChildren<QAbstractButton *>(Qt::FindDirectChildrenOnly)) {
+            if (!b->isVisible() || !b->isEnabled() || b->text().isEmpty())
+                continue;
+            const QRect g = onScreen(b);
+            const bool beyond = dy > 0 ? g.top() >= mine.bottom() - 2 : g.bottom() <= mine.top() + 2;
+            const bool before = !best || (dy > 0 ? g.top() < onScreen(best).top() : g.bottom() > onScreen(best).bottom());
+            if (beyond && before && (!stop || (dy > 0 ? g.top() < onScreen(stop).top() : g.bottom() > onScreen(stop).bottom())))
+                stop = b;
+        }
+    if (stop) {
+        s_column = here.x();
+        if (!stop->property("cardKeys").toBool()) {
+            stop->setProperty("cardKeys", true);
+            stop->installEventFilter(&ButtonKeys::self());
+        }
+        stop->setFocus(Qt::TabFocusReason); // shows the focus frame
+        for (QWidget *w = parentWidget(); w; w = w->parentWidget())
+            if (auto *area = qobject_cast<QScrollArea *>(w)) {
+                area->ensureWidgetVisible(stop, 0, 60);
+                break;
+            }
+        return true;
+    }
+    return best && landOn(best, dy, here.x());
+}
+
+VideoView *VideoView::firstIn(QWidget *page)
+{
+    VideoView *first = nullptr;
+    QPoint at;
+    for (VideoView *o : page->findChildren<VideoView *>()) {
+        if (!o->isVisibleTo(page) || !o->model() || o->model()->rowCount() == 0 || o->visibleRegion().isEmpty())
+            continue;
+        const QPoint p = o->mapTo(page, QPoint(0, 0));
+        if (!first || p.y() < at.y() || (p.y() == at.y() && p.x() < at.x())) {
+            first = o;
+            at = p;
+        }
+    }
+    return first;
 }
 
 double VideoView::lift(const QModelIndex &i) const
@@ -444,16 +704,50 @@ void VideoView::open(const Video &v, bool newTab)
     }
 }
 
+/// An arrow moves the risen card; Up and Down past the list's edge go on into the list above or below.
+/// True when `e` was an arrow (it is then dealt with, even at the end of the page, where nothing moves).
+bool VideoView::arrowKey(QKeyEvent *e)
+{
+    const bool arrow = e->key() == Qt::Key_Left || e->key() == Qt::Key_Right || e->key() == Qt::Key_Up || e->key() == Qt::Key_Down;
+    if (!arrow || (e->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)))
+        return false;
+    m_keyboard = true;
+    m_preview->setInterval(1000); // holding an arrow passes cards without playing each
+    if (!currentIndex().isValid() && model() && model()->rowCount() > 0) {
+        takeKeyboard(model()->index(0, 0));
+        return true;
+    }
+    const QModelIndex before = currentIndex();
+    QListView::keyPressEvent(e);
+    if (currentIndex() != before)
+        return true;
+    rise(before); // it stayed: still show where the keyboard is
+    if (e->key() == Qt::Key_Up || e->key() == Qt::Key_Down)
+        crossTo(e->key() == Qt::Key_Up ? -1 : 1);
+    return true;
+}
+
 void VideoView::keyPressEvent(QKeyEvent *e)
 {
     if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) {
         if (const QVariant v = currentIndex().data(VideoModel::VideoRole); v.isValid()) {
+            if (m_keyboard && !(e->modifiers() & Qt::ControlModifier)) { // coming back, the keyboard is on this card again
+                s_returnTo = this;
+                s_returnRow = currentIndex().row();
+            }
             Q_EMIT rowOpened(currentIndex().row());
             open(v.value<Video>(), e->modifiers() & Qt::ControlModifier);
             return;
         }
     } else if (e->key() == Qt::Key_Delete && currentIndex().data(VideoModel::RemovableRole).toBool()) {
         Q_EMIT removeRequested(currentIndex().row());
+        return;
+    }
+    if (arrowKey(e))
+        return;
+    if (e->key() == Qt::Key_Escape && m_keyboard) { // lets go of the cards
+        clearFocus();
+        e->accept();
         return;
     }
     QListView::keyPressEvent(e);

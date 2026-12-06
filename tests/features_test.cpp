@@ -80,6 +80,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRandomGenerator>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QSignalSpy>
 #include <QStandardPaths>
@@ -89,6 +90,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QToolButton>
+#include <QVBoxLayout>
 #include <QTreeWidget>
 #include <QUrlQuery>
 #include <QWheelEvent>
@@ -1860,6 +1862,124 @@ private Q_SLOTS:
         QVERIFY(!p->endScreen()->isVisible());
         Library::self().clearQueue();
     }
+    // The keyboard on a page of cards: Tab enters, the card it is on rises, the arrows move it and go on from one
+    // list into the next, Enter plays, and Alt+Home comes back with the keyboard on the card it left from.
+    void keyboardOnCards()
+    {
+        w->page()->goSection(u"Subscriptions"_s); // several lists under each other
+        QTest::qWait(1200);
+        const auto onList = [] { return qobject_cast<VideoView *>(QApplication::focusWidget()); };
+        const auto press = [](Qt::Key k) { QTest::keyClick(QApplication::focusWidget(), k); };
+        if (QWidget *f = QApplication::focusWidget()) // the page may have handed the focus to a list already
+            f->clearFocus();
+        QVERIFY(!onList());
+        QTest::keyClick(w, Qt::Key_Tab);
+        VideoView *first = onList();
+        QVERIFY(first);
+        QCOMPARE(first->currentIndex().row(), 0);
+        QTRY_VERIFY(first->lift(first->currentIndex()) > 0.9); // it rises like the card under the pointer
+        press(Qt::Key_Right);
+        QCOMPARE(first->currentIndex().row(), 1);
+        QTRY_VERIFY(first->lift(first->model()->index(1, 0)) > 0.9);
+        QTRY_VERIFY(first->lift(first->model()->index(0, 0)) < 0.05);
+        // Down goes on into the next list (past a "Show More", if there is one), to the card below
+        const int x = first->viewport()->mapToGlobal(first->visualRect(first->currentIndex()).center()).x();
+        for (int k = 0; k < 30 && (!onList() || onList() == first); ++k)
+            press(Qt::Key_Down);
+        VideoView *second = onList();
+        QVERIFY2(second && second != first, "Down never reached another list of cards");
+        QTRY_VERIFY(second->lift(second->currentIndex()) > 0.9);
+        QTRY_VERIFY(first->lift(first->currentIndex()) < 0.05);
+        const QRect under = second->visualRect(second->currentIndex());
+        QVERIFY(qAbs(second->viewport()->mapToGlobal(under.center()).x() - x) <= under.width() / 2 + 1);
+        // and Up comes back
+        for (int k = 0; k < 30 && onList() != first; ++k)
+            press(Qt::Key_Up);
+        QCOMPARE(onList(), first);
+        QTRY_VERIFY(first->lift(first->currentIndex()) > 0.9);
+        // the pointer takes the risen card back
+        const QModelIndex other = first->model()->index(0, 0);
+        const QPointF at = QRectF(first->visualRect(other)).center();
+        QMouseEvent move(QEvent::MouseMove, at, first->viewport()->mapToGlobal(at), Qt::NoButton, Qt::NoButton, {});
+        QCoreApplication::sendEvent(first->viewport(), &move);
+        QTRY_VERIFY(first->lift(other) > 0.9);
+        QTRY_VERIFY(first->lift(first->currentIndex()) < 0.05 || first->currentIndex() == other);
+        // Escape lets go
+        press(Qt::Key_Left);
+        press(Qt::Key_Escape);
+        QVERIFY(!onList());
+        // Enter plays the card; Alt+Home stops it and comes back, the keyboard on that card
+        w->page()->goSection(u"Home"_s);
+        QTest::qWait(1200);
+        if (QWidget *f = QApplication::focusWidget())
+            f->clearFocus();
+        QTest::keyClick(w, Qt::Key_Tab);
+        first = onList();
+        QVERIFY(first);
+        press(Qt::Key_Right);
+        const int row = first->currentIndex().row();
+        press(Qt::Key_Return);
+        QTRY_VERIFY(w->watch());
+        QTest::keyClick(w, Qt::Key_Home, Qt::AltModifier);
+        QTRY_VERIFY(!w->watch());
+        QTRY_VERIFY(!w->page()->player() || !w->page()->player()->surface()->playing());
+        QTRY_VERIFY(onList());
+        QCOMPARE(onList()->currentIndex().row(), row);
+        press(Qt::Key_Escape);
+    }
+
+    // A button with words between two lists ("Show More") is a stop of its own for Up and Down, and Enter on it
+    // puts the keyboard on the first card it brought.
+    void keyboardStopsAtShowMore()
+    {
+        QScrollArea page;
+        auto *box = new QWidget;
+        auto *column = new QVBoxLayout(box);
+        const auto list = [&](const QString &name) {
+            auto *v = new VideoView(VideoView::Grid);
+            auto *m = new VideoModel(v);
+            m->setVideos({vid(name + u"1"_s, u"C"_s), vid(name + u"2"_s, u"C"_s), vid(name + u"3"_s, u"C"_s)});
+            v->setModel(m);
+            v->setFitContents(true);
+            column->addWidget(v);
+            return v;
+        };
+        VideoView *above = list(u"a"_s);
+        auto *more = new QToolButton;
+        more->setText(u"Show More"_s);
+        column->addWidget(more);
+        VideoView *below = list(u"b"_s);
+        connect(more, &QToolButton::clicked, above,
+                [above] { static_cast<VideoModel *>(above->model())->append({vid(u"a4"_s, u"C"_s), vid(u"a5"_s, u"C"_s)}); });
+        page.setWidget(box);
+        page.setWidgetResizable(true);
+        page.resize(1200, 800);
+        page.show();
+        QVERIFY(QTest::qWaitForWindowActive(&page));
+        above->takeKeyboard(above->model()->index(1, 0));
+        QVERIFY(above->hasFocus());
+        QTest::keyClick(above, Qt::Key_Down);
+        QCOMPARE(QApplication::focusWidget(), more);
+        QTest::keyClick(more, Qt::Key_Up);
+        QVERIFY(above->hasFocus());
+        QCOMPARE(above->currentIndex().row(), 1); // the column it came from
+        QTest::keyClick(above, Qt::Key_Down);
+        QTest::keyClick(more, Qt::Key_Down);
+        QVERIFY(below->hasFocus());
+        QCOMPARE(below->currentIndex().row(), 1);
+        QTest::keyClick(below, Qt::Key_Up);
+        QCOMPARE(QApplication::focusWidget(), more);
+        QTest::keyClick(more, Qt::Key_Return);
+        QTRY_VERIFY(above->hasFocus());
+        QCOMPARE(above->model()->rowCount(), 5);
+        QCOMPARE(above->currentIndex().row(), 3); // the first new card
+        // at the end of the page the keyboard stays where it is
+        below->takeKeyboard(below->model()->index(2, 0));
+        QTest::keyClick(below, Qt::Key_Down);
+        QVERIFY(below->hasFocus());
+        QCOMPARE(below->currentIndex().row(), 2);
+    }
+
     void preview()
     {
         if (CardPreview::wanted() && !CardPreview::enabled())

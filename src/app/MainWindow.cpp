@@ -8,6 +8,7 @@
 #include "library/Profiles.h"
 #include "app/TabPage.h"
 #include "cards/CardSize.h"
+#include "cards/VideoView.h"
 #include "folders/PlaylistFolder.h"
 #include "library/Library.h"
 #include "media/Thumbnails.h"
@@ -100,7 +101,6 @@ MainWindow::MainWindow(const QString &clip, bool glass)
         }
     });
     buildActions();
-
     connectTabs();
     connectLibrary();
     newTab();
@@ -727,6 +727,7 @@ void MainWindow::buildActions()
             toggleFullscreen();
         openSearch(true);
     });
+    action(tr("Home"), {K(Qt::ALT | Qt::Key_Home)}, [this] { stopAndGoHome(); });
     action(tr("Side Panel"), {K(Qt::Key_F10)}, [this] {
         if (watch())
             watch()->setPanelShown(!watch()->panelShown());
@@ -744,6 +745,40 @@ void MainWindow::buildActions()
                [this, n] { tabs()->setCurrentIndex(n == 9 ? tabs()->count() - 1 : qMin(n - 1, tabs()->count() - 1)); });
 }
 
+/// "I am done with this video": stops what is playing and shows Home in this tab, whatever "When I leave a playing
+/// video" says. Paused, the video is neither floated nor kept as sound, and its place is remembered.
+void MainWindow::stopAndGoHome()
+{
+    if (!page())
+        return;
+    if (isFullScreen())
+        toggleFullscreen();
+    if (WatchPage *w = activePlayer()) {
+        w->setPip(false);
+        w->surface()->setPaused(true);
+    }
+    page()->goSection(u"Home"_s);
+}
+
+/// Tab from anywhere but a text field, a list of cards or the watch page goes to the first card of the page. From
+/// there the arrows move, Enter plays, and Tab goes on as usual. True when the key was used for that.
+bool MainWindow::tabToCards(QObject *o, QKeyEvent *k)
+{
+    if (k->key() != Qt::Key_Tab || k->modifiers() != Qt::NoModifier || !page() || watch())
+        return false;
+    auto *w = qobject_cast<QWidget *>(o);
+    QWidget *focus = QApplication::focusWidget();
+    if (!w || w->window() != this || !(w == focus || (!focus && w == this))) // the widget the key is really for
+        return false;
+    if (qobject_cast<VideoView *>(w) || qobject_cast<QLineEdit *>(w) || qobject_cast<QTextEdit *>(w) || qobject_cast<QPlainTextEdit *>(w))
+        return false;
+    VideoView *v = VideoView::firstIn(page());
+    if (!v)
+        return false;
+    v->takeKeyboard(v->currentIndex().isValid() ? v->currentIndex() : v->model()->index(0, 0));
+    return true;
+}
+
 bool MainWindow::eventFilter(QObject *o, QEvent *e)
 {
     if (o == m_search && e->type() == QEvent::FocusOut && m_searchOpen)
@@ -751,6 +786,8 @@ bool MainWindow::eventFilter(QObject *o, QEvent *e)
             if (!m_search->hasFocus())
                 openSearch(false);
         });
+    if (e->type() == QEvent::KeyPress && tabToCards(o, static_cast<QKeyEvent *>(e)))
+        return true;
     // Single-key shortcuts must not steal from text fields, lists, sliders or tabs.
     if (e->type() == QEvent::ShortcutOverride) {
         auto *w = qobject_cast<QWidget *>(o);
@@ -764,7 +801,9 @@ bool MainWindow::eventFilter(QObject *o, QEvent *e)
             const bool enter = k->key() == Qt::Key_Return || k->key() == Qt::Key_Enter;
             const bool presses = qobject_cast<QAbstractButton *>(w) && k->key() == Qt::Key_Space;
             static const QSet<int> nav {Qt::Key_Left, Qt::Key_Right, Qt::Key_Up, Qt::Key_Down, Qt::Key_Home, Qt::Key_End};
-            if ((text && k->key() != Qt::Key_Escape) || presses || (navigates && (enter || nav.contains(k->key())))) {
+            // A "Show More" reached with the arrows keeps them, and Enter, for itself
+            const bool cardStop = w->property("cardKeys").toBool();
+            if ((text && k->key() != Qt::Key_Escape) || presses || ((navigates || cardStop) && (enter || nav.contains(k->key())))) {
                 e->accept();
                 return true;
             }
