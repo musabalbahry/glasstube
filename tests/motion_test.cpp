@@ -4,6 +4,7 @@
 // Motion and timed comments, measured.
 #include "app/MainWindow.h"
 #include "app/TabPage.h"
+#include "cards/VideoDelegate.h"
 #include "cards/VideoView.h"
 #include "comments/CommentItem.h"
 #include "comments/CommentsPanel.h"
@@ -133,6 +134,39 @@ private Q_SLOTS:
         // nothing keeps running once everything is still
         QTRY_VERIFY_WITH_TIMEOUT(!FrameClock::self().running(v), 6000);
     }
+    // The risen card is larger, but never so large that it lies over a neighbour's picture or words or sticks out
+    // of the view; a card at an edge grows less on that side, and is not pushed over the next card instead.
+    void risenCardKeepsToItsSpace()
+    {
+        auto *v = cards();
+        QVERIFY(v);
+        const QRect port = v->viewport()->rect();
+        const auto content = [](const QRect &item) { return QRectF(item).adjusted(8, 8, -8, -8); }; // picture and words
+        int tried = 0;
+        for (int row = 0; row < v->model()->rowCount(); ++row) {
+            const QRect item = v->visualRect(v->model()->index(row, 0));
+            if (!port.contains(item))
+                continue;
+            const VideoDelegate::Lift lift = VideoDelegate::lifted(v->layout(), item, port);
+            QVERIFY2(lift.grow > 0.03 && lift.grow <= 0.07 + 1e-9, qPrintable(u"card %1 grows by %2"_s.arg(row).arg(lift.grow)));
+            const double s = 1 + lift.grow;
+            const QPointF c = QRectF(item).center() + lift.shift;
+            const QRectF was = content(item);
+            const QRectF grown(c.x() + (was.left() - QRectF(item).center().x()) * s, c.y() + (was.top() - QRectF(item).center().y()) * s, was.width() * s,
+                               was.height() * s);
+            QVERIFY2(QRectF(port).adjusted(-0.5, -0.5, 0.5, 0.5).contains(grown), qPrintable(u"card %1 leaves the view"_s.arg(row)));
+            for (int other = 0; other < v->model()->rowCount(); ++other)
+                if (other != row)
+                    QVERIFY2(!grown.intersects(content(v->visualRect(v->model()->index(other, 0)))),
+                             qPrintable(u"card %1 lies over card %2"_s.arg(row).arg(other)));
+            QVERIFY(QRectF(VideoDelegate::liftedThumbRect(v->layout(), item, port)).width() > VideoDelegate::thumbRect(v->layout(), item).width());
+            ++tried;
+        }
+        QVERIFY(tried > 3);
+        // rows in a list keep the small lift
+        QCOMPARE(VideoDelegate::lifted(VideoView::Compact, QRect(0, 0, 400, 90), QRect(0, 0, 400, 900)).grow, 0.022);
+    }
+
     void heroGrows()
     {
         auto *v = cards();

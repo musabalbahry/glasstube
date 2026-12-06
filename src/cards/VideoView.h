@@ -54,6 +54,7 @@ protected:
     void leaveEvent(QEvent *e) override;
     void currentChanged(const QModelIndex &now, const QModelIndex &before) override;
     void resizeEvent(QResizeEvent *e) override;
+    void paintEvent(QPaintEvent *e) override;
     void mousePressEvent(QMouseEvent *e) override;
     void mouseReleaseEvent(QMouseEvent *e) override;
     void keyPressEvent(QKeyEvent *e) override;
@@ -71,6 +72,10 @@ private:
 public:
     /// 0..1 for how far a card has risen, where the pointer is on it (-1..1), and how far it has appeared.
     double lift(const QModelIndex &i) const;
+    /// A risen card is larger than its place, so it is left out of the usual pass and painted last, over its
+    /// neighbours (paintEvent()); true during that second pass. The delegate asks.
+    bool paintingRisen() const { return m_paintingRisen; }
+
     QPointF tilt(const QModelIndex &i) const { return i == m_hovered ? QPointF(m_tiltX.value, m_tiltY.value) : QPointF(); }
     double pressed(const QModelIndex &i) const { return i == m_pressed || i == m_hovered ? m_press.value : 0; }
     double appeared(const QModelIndex &i) const;
@@ -78,6 +83,7 @@ public:
     void noteWaiting() { m_waiting = true; } // a picture has not arrived: keep the shimmer going
 
 private:
+    bool m_paintingRisen = false;
     Spring m_lift {0, 300, 24}, m_fall {0, 300, 30}, m_tiltX {0, 160, 20}, m_tiltY {0, 160, 20}, m_press {0, 700, 34};
     QPersistentModelIndex m_fallen;
     QList<QPair<int, double>> m_born; // first row, when

@@ -145,7 +145,8 @@ void CardPreview::place()
 {
     if (!m_surface || !view() || !m_index.isValid())
         return;
-    const QRect r = VideoDelegate::thumbRect(view()->layout(), view()->visualRect(m_index));
+    const QRect r
+        = VideoDelegate::liftedThumbRect(view()->layout(), view()->visualRect(m_index), view()->viewport()->rect()); // Where the grown card's picture is
     m_surface->setCornerRadius(8);
     m_surface->setGeometry(r);
     face()->setGeometry(QRect(QPoint(), r.size()));

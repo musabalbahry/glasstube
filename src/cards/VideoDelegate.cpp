@@ -49,6 +49,35 @@ QRect VideoDelegate::thumbRect(VideoView::Layout l, const QRect &item)
     return {box.topLeft(), QSize(box.width(), l == VideoView::Grid ? box.width() * 9 / 16 : box.width() * 16 / 9)};
 }
 
+VideoDelegate::Lift VideoDelegate::lifted(VideoView::Layout l, const QRect &item, const QRect &viewport)
+{
+    if (l == VideoView::Compact || item.isEmpty())
+        return {0.022, QPointF(0, -3)};
+    // A card's picture and words start 8 px inside its place. Toward a neighbour it may grow 14 px (its own 8 and
+    // 6 of the neighbour's 8); toward an edge of the view, 6 px. What one side cannot take, the other does not get:
+    // a card in the first column would otherwise be pushed over the second.
+    const double near = 14, edge = 6;
+    const double roomL = qBound(0.0, item.left() - viewport.left() + edge, near), roomR = qBound(0.0, viewport.right() - item.right() + edge, near);
+    const double roomT = qBound(0.0, item.top() - viewport.top() + edge, near);
+    const double widen = qMin(roomL + roomR, item.width() * 0.07); // in all, left and right
+    Lift out;
+    out.grow = widen / item.width();
+    const double left = qBound(qMax(0.0, widen - roomR), widen / 2, roomL);
+    out.shift.rx() = widen / 2 - left;
+    const double taller = item.height() * out.grow, top = qMin(taller / 2 + 4, roomT); // it also rises 4 px
+    out.shift.ry() = taller / 2 - top;
+    return out;
+}
+
+QRect VideoDelegate::liftedThumbRect(VideoView::Layout l, const QRect &item, const QRect &viewport)
+{
+    const QRectF t = thumbRect(l, item);
+    const QPointF c = QRectF(item).center();
+    const Lift lift = lifted(l, item, viewport);
+    const double s = 1 + lift.grow;
+    return QRectF(c.x() + lift.shift.x() + (t.left() - c.x()) * s, c.y() + lift.shift.y() + (t.top() - c.y()) * s, t.width() * s, t.height() * s).toRect();
+}
+
 QRect VideoDelegate::removeRect(const QRect &item)
 {
     return {item.right() - 32, item.center().y() - 13, 26, 26};
@@ -90,6 +119,11 @@ void VideoDelegate::paint(QPainter *p, const QStyleOptionViewItem &o, const QMod
     bold.setBold(true);
     const Card card {
         p, o, i, v, bool(o.state & QStyle::State_MouseOver), chapter, p->device()->devicePixelRatioF(), QFontMetrics(o.font), bold, badgeFor(v, chapter)};
+    // The card under the pointer is larger than its place and is painted last, over its neighbours
+    // (VideoView::paintEvent); in the usual pass it is left out.
+    if (const auto *owner = qobject_cast<const VideoView *>(o.widget);
+        owner && m_layout != VideoView::Compact && !owner->paintingRisen() && owner->lift(i) > 0.002)
+        return;
     p->save();
     p->setLayoutDirection(v.title.isRightToLeft() ? Qt::RightToLeft : Qt::LeftToRight); // the words decide, not the interface
     paintMotion(card);
@@ -126,9 +160,11 @@ void VideoDelegate::paintMotion(const Card &c) const
     }
     if (up > 0.002 || pressed > 0.002) {
         const QPointF center = QRectF(c.o.rect).center(), tilt = owner->tilt(c.i);
-        const double s = 1 + 0.022 * up - 0.03 * pressed;
+        const Lift lift = lifted(m_layout, c.o.rect, owner->viewport()->rect());
+        const double s = 1 + lift.grow * up - 0.03 * pressed;
+        const QPointF shift = lift.shift * up;
         QTransform t;
-        t.translate(center.x(), center.y() - 3 * up);
+        t.translate(center.x() + shift.x(), center.y() + shift.y());
         if (m_layout != VideoView::Compact) {
             t.rotate(tilt.x() * 2.6 * up, Qt::YAxis, 900);
             t.rotate(-tilt.y() * 2.2 * up, Qt::XAxis, 900);
@@ -157,10 +193,17 @@ void VideoDelegate::paintBackground(const Card &c) const
     QColor tint = c.o.palette.color(QPalette::Highlight);
     c.p->setRenderHint(QPainter::Antialiasing);
     c.p->setPen(Qt::NoPen);
+    // While a card is grown its tint is drawn smaller, so that it too ends before the next card's picture
+    // and words (grown by 28 px in all, it ends exactly where the neighbour's inner margin does).
+    QRectF plate = r;
+    if (const auto *owner = qobject_cast<const VideoView *>(c.o.widget); owner && m_layout != VideoView::Compact && owner->lift(c.i) > 0.002) {
+        const double in = 4 * owner->lift(c.i);
+        plate = r.adjusted(in, in, -in, -in);
+    }
     if (c.hover || selected) {
         tint.setAlphaF(selected ? 0.30f : 0.16f);
         c.p->setBrush(tint);
-        c.p->drawRoundedRect(r, 8, 8);
+        c.p->drawRoundedRect(plate, 8, 8);
     }
     if (!current)
         return;

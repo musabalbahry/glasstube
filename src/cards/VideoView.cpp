@@ -302,6 +302,29 @@ void VideoView::leaveHover()
     m_hovered = QModelIndex();
 }
 
+// A card under the pointer grows past its place; drawn in order, the next cards would cover its edges.
+void VideoView::paintEvent(QPaintEvent *e)
+{
+    QListView::paintEvent(e);
+    if (m_layout == Compact)
+        return;
+    QPainter p(viewport());
+    m_paintingRisen = true;
+    for (const QModelIndex &i : {m_fallen, m_hovered}) {
+        if (!i.isValid() || lift(i) <= 0.002)
+            continue;
+        QStyleOptionViewItem o;
+        initViewItemOption(&o);
+        o.rect = visualRect(i);
+        if (i == m_hovered && viewport()->underMouse())
+            o.state |= QStyle::State_MouseOver;
+        if (selectionModel() && selectionModel()->isSelected(i))
+            o.state |= QStyle::State_Selected;
+        itemDelegateForIndex(i)->paint(&p, o, i);
+    }
+    m_paintingRisen = false;
+}
+
 double VideoView::lift(const QModelIndex &i) const
 {
     return i == m_hovered ? m_lift.value : i == m_fallen ? m_fall.value : 0;
@@ -346,7 +369,7 @@ void VideoView::animate()
         } else {
             for (const auto &i : {m_hovered, m_fallen})
                 if (i.isValid())
-                    viewport()->update(visualRect(i).adjusted(-14, -14, 14, 14));
+                    viewport()->update(visualRect(i).adjusted(-48, -48, 48, 48)); // the risen card is up to 7 % larger
         }
         return more;
     });
