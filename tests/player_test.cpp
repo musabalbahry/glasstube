@@ -96,6 +96,13 @@ class PlayerTest : public QObject
     QList<Video> videos = Sample::section(u"Home"_s);
     VideoSurface *v() { return w->watch()->surface(); }
     void key(Qt::Key k, Qt::KeyboardModifiers m = {}) { QTest::keyClick(w->focusWidget() ? w->focusWidget() : w, k, m); }
+    static QAbstractButton *fullScreenButton(QWidget *overlay)
+    {
+        for (auto *b : overlay->findChildren<QAbstractButton *>())
+            if (b->isVisible() && b->toolTip().contains(u"ull screen"_s))
+                return b;
+        return nullptr;
+    }
 
 private Q_SLOTS:
     void initTestCase()
@@ -436,6 +443,19 @@ private Q_SLOTS:
         QTRY_VERIFY(w->isFullScreen());
         QTest::mouseDClick(o, Qt::LeftButton, {}, c);
         QTRY_VERIFY(!w->isFullScreen());
+    }
+    /// A button kept its "the pointer is on me" mark once, after a click on the full screen button, with the pointer
+    /// long gone from it: the controls then never went away again.
+    void markLeftOnAButtonDoesNotKeepControls()
+    {
+        auto *o = w->watch()->overlay();
+        QAbstractButton *full = fullScreenButton(o);
+        QVERIFY(full);
+        QTest::mouseMove(o, {o->width() / 2, o->height() / 2}); // the pointer is on the picture
+        full->setAttribute(Qt::WA_UnderMouse); // the mark, as it was left behind
+        o->wake();
+        QTRY_VERIFY_WITH_TIMEOUT(!o->controlsShown(), 6000);
+        QVERIFY(!full->underMouse());
     }
     void hidesControls()
     {

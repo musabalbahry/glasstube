@@ -21,6 +21,7 @@
 #include "youtube/YouTube.h"
 
 #include <QContextMenuEvent>
+#include <QCursor>
 #include <QDateTime>
 #include <QMenu>
 #include <QPainter>
@@ -485,16 +486,36 @@ void PlayerOverlay::wake()
         m_hide.start();
 }
 
+/// Whether the pointer rests on one of the controls. The seek bar does not count: it is as wide as the picture.
+/// A control's own mark for it (underMouse()) is set when the pointer comes and cleared when it goes, and the going
+/// can be missed: after a click on the full screen button the mark stayed on that button, with the pointer on another
+/// screen, and the controls never went away again. So a mark counts only where the pointer was last seen, and one
+/// found to be wrong is taken away, which also ends the lighter drawing of that button.
+bool PlayerOverlay::pointerOnControl()
+{
+    const QPoint at = QCursor::pos();
+    bool found = false;
+    for (auto *w : findChildren<QWidget *>()) {
+        if (!w->underMouse() || w == m_seek)
+            continue;
+        if (w->rect().contains(w->mapFromGlobal(at))) {
+            found = true;
+        } else {
+            w->setAttribute(Qt::WA_UnderMouse, false);
+            w->update();
+        }
+    }
+    return found;
+}
+
 void PlayerOverlay::setShown(bool on)
 {
     if (!on && (m_menuOpen || m_seek->dragging() || m_video->paused() || m_video->ended()))
         return;
-    if (!on)
-        for (auto *w : findChildren<QWidget *>())
-            if (w->underMouse() && w != m_seek) { // pointer rests on a control: keep it
-                m_hide.start();
-                return;
-            }
+    if (!on && pointerOnControl()) { // it rests on a control: keep them
+        m_hide.start();
+        return;
+    }
     setCursor(on ? Qt::ArrowCursor : Qt::BlankCursor);
     if (m_shown == on)
         return;

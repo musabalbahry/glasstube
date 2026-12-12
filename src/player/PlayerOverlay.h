@@ -135,6 +135,7 @@ private:
     void setUpAnimations();
     void sync();
     void setShown(bool on);
+    bool pointerOnControl();
     void expandVolume(bool on);
     void openSettings();
     OverlayButton *button(const QString &tip, OverlayButton::Paint glyph);
