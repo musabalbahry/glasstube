@@ -1,0 +1,31 @@
+ao_pulse: a sound underrun no longer reads as years of sound left
+
+mpv bug https://github.com/mpv-player/mpv/issues/17651, seen with mpv 0.42.0 and PipeWire's PulseAudio server.
+
+get_delay_hackfixed() takes the sound still waiting in PulseAudio's buffers as write_index - read_index. After an
+underrun the read index can be ahead, so the difference is negative. pa_bytes_to_usec() takes an unsigned length:
+a difference of -4 bytes comes back as 384307168202261 microseconds, about twelve years. ao_drain() then waits that
+long for the sound to play out, and mpv's wait treats anything above 1000 days as "for good". The player's core
+never returns, and a program that asks it for a value from its window thread freezes with it.
+
+With this the negative difference stays negative, and the function's own "if (latency < 0) latency = 0" at its end
+applies as it was meant to.
+
+This changes audio/out/ao_pulse.c of mpv, which is under LGPL-2.1-or-later. Remove the patch once an mpv release
+carries a fix.
+
+--- a/audio/out/ao_pulse.c
++++ b/audio/out/ao_pulse.c
+@@ -640,7 +640,11 @@
+         return 0;
+     }
+     // data left in PulseAudio's main buffers (not written to sink yet)
+-    int64_t latency = pa_bytes_to_usec(ti->write_index - ti->read_index, ss);
++    // After an underrun the read index can be ahead of the write index.
++    // pa_bytes_to_usec() takes an unsigned length, so convert the magnitude.
++    int64_t buffered = ti->write_index - ti->read_index;
++    int64_t latency = buffered < 0 ? -(int64_t)pa_bytes_to_usec(-buffered, ss)
++                                   : (int64_t)pa_bytes_to_usec(buffered, ss);
+     // since this info may be from a while ago, playback has progressed since
+     latency -= ti->transport_usec;
+     // data already moved from buffers to sink, but not played yet

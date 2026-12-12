@@ -105,6 +105,10 @@ modules:
       - type: archive
         url: https://github.com/mpv-player/mpv/archive/refs/tags/v0.42.0.tar.gz
         sha256: bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd
+      # mpv bug 17651: after a sound underrun the PulseAudio output reports years of sound left, mpv waits for
+      # it for good and the window freezes. Remove once an mpv release has a fix.
+      - type: patch
+        path: mpv-pulse-underrun.patch
 
   # yt-dlp's own release (it carries YouTube's challenge solver scripts) and Deno to run them
   - name: yt-dlp
