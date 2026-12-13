@@ -6,6 +6,7 @@
 #include "media/Thumbnails.h"
 
 #include <QJsonArray>
+#include <QRegularExpression>
 
 Storyboard Storyboard::parse(const QJsonObject &o)
 {
@@ -22,15 +23,29 @@ Storyboard Storyboard::parse(const QJsonObject &o)
     return s;
 }
 
+QString Storyboard::sheet(qsizetype n) const
+{
+    if (n < 0 || urls.isEmpty())
+        return {};
+    if (n < urls.size())
+        return urls[n];
+    static const QRegularExpression number(QStringLiteral("/M(\\d+)\\.jpg"));
+    const QString &last = urls.constLast();
+    const auto m = number.match(last);
+    if (!m.hasMatch() || m.captured(1).toLongLong() != urls.size() - 1)
+        return {};
+    return last.left(m.capturedStart(1)) + QString::number(n) + last.mid(m.capturedEnd(1));
+}
+
 QPixmap Storyboard::frame(double seconds) const
 {
     if (!valid())
         return {};
     const qint64 ms = qMax<qint64>(0, qint64(seconds * 1000));
-    const qsizetype sheet = ms / groupMs;
-    if (sheet >= urls.size())
+    const QString address = sheet(ms / groupMs);
+    if (address.isEmpty())
         return {};
-    const QPixmap all = Thumbnails::self().raw(urls[sheet]);
+    const QPixmap all = Thumbnails::self().raw(address);
     if (all.isNull())
         return {};
     const int index = int(ms % groupMs / eachMs);

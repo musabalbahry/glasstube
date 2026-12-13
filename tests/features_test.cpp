@@ -22,6 +22,7 @@
 #include "folders/VideoFolder.h"
 #include "library/Library.h"
 #include "media/MediaCache.h"
+#include "media/Storyboard.h"
 #include "media/VideoSurface.h"
 #include "model/Duration.h"
 #include "notes/NoteEditor.h"
@@ -1050,6 +1051,24 @@ private Q_SLOTS:
     }
 
     /// A format YouTube keeps refusing is given up on, remembered, and the next choice takes another one.
+    /// The engine names 60 preview sheets; a long video has more (a 19.5 hour one had no previews after 4 h 10 min).
+    void previewSheetsPastTheEnginesList()
+    {
+        QJsonArray urls;
+        for (int i = 0; i < 60; ++i)
+            urls << u"https://i.ytimg.com/sb/abc/storyboard3_L2/M%1.jpg?sqp=xyz&sigh=rs$A1"_s.arg(i);
+        Storyboard b = Storyboard::parse(
+            {{u"eachMs"_s, 10000}, {u"width"_s, 160}, {u"height"_s, 90}, {u"rows"_s, 5}, {u"cols"_s, 5}, {u"groupMs"_s, 250000}, {u"urls"_s, urls}});
+        QVERIFY(b.valid());
+        QCOMPARE(b.sheet(59), u"https://i.ytimg.com/sb/abc/storyboard3_L2/M59.jpg?sqp=xyz&sigh=rs$A1"_s);
+        QCOMPARE(b.sheet(60), u"https://i.ytimg.com/sb/abc/storyboard3_L2/M60.jpg?sqp=xyz&sigh=rs$A1"_s);
+        QCOMPARE(b.sheet(269), u"https://i.ytimg.com/sb/abc/storyboard3_L2/M269.jpg?sqp=xyz&sigh=rs$A1"_s); // 18:42:39
+        QCOMPARE(b.sheet(-1), QString());
+        b.urls.last() = u"https://i.ytimg.com/sb/abc/other.jpg"_s; // not the numbered form: nothing is made up
+        QCOMPARE(b.sheet(60), QString());
+        b.urls = {u"https://i.ytimg.com/sb/abc/storyboard3_L2/M7.jpg"_s}; // a list that does not start at 0
+        QCOMPARE(b.sheet(1), QString());
+    }
     void refusedFormatIsSkipped()
     {
         QByteArray data(int(MediaCache::chunk + 99), 'x');
