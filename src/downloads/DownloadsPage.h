@@ -26,6 +26,9 @@ private:
     static void fillLimitMenus(QMenu *at, QMenu *limit);
     static bool busy(Download *d);
     void fill();
+    int columns() const; // side by side on ultrawide windows
+    void resizeEvent(QResizeEvent *e) override;
+    int m_columns = 1;
     void totals();
     /// Links, one per line; a playlist adds all its videos. They use the options of the last download.
     void addLinks();

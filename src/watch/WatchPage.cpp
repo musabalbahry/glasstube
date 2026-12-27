@@ -37,10 +37,12 @@
 #include "watch/RatioBar.h"
 #include "watch/SplitBar.h"
 #include "widgets/ChipBar.h"
+#include "widgets/Divider.h"
 #include "widgets/EmptyState.h"
 #include "widgets/FlatButton.h"
 #include "widgets/FlowLayout.h"
 #include "widgets/Links.h"
+#include "widgets/PanelWindow.h"
 #include "widgets/RichText.h"
 #include "widgets/SeeThrough.h"
 #include "youtube/Engine.h"
@@ -103,9 +105,8 @@ WatchPage::WatchPage(QWidget *parent)
     m_infoArea->setWidget(buildInfo());
     m_infoArea->widget()->setAutoFillBackground(false);
     buildPanel();
-    m_grip = new QWidget(this);
-    m_grip->setCursor(Qt::SplitHCursor);
-    m_grip->installEventFilter(this);
+    buildDividers();
+    buildPopButtons();
     m_split = new SplitBar(this);
     m_split->installEventFilter(this);
     m_split->hide();
@@ -1215,6 +1216,113 @@ void WatchPage::showEvent(QShowEvent *e)
     relayout();
 }
 
+/// The edges that can be dragged.
+void WatchPage::buildDividers()
+{
+    m_grip = new Divider(Qt::Horizontal, this);
+    connect(m_grip, &Divider::dragged, this, [this](const QPoint &global) {
+        const int fromRight = width() - 12 - mapFromGlobal(global).x();
+        if (!m_theater && Metrics::ultrawide(width(), height())) {
+            Settings::Player::ultraPanelWidth.set(qMax(Metrics::px(280), fromRight));
+        } else {
+            m_panelWidth = qMax(Metrics::px(280), (fromRight - 6) / (m_two ? 2 : 1));
+            Settings::Player::panelWidth.set(m_panelWidth);
+        }
+        relayout();
+    });
+    connect(m_grip, &Divider::reset, this, [this] {
+        if (!m_theater && Metrics::ultrawide(width(), height())) {
+            Settings::Player::ultraPanelWidth.reset();
+        } else {
+            Settings::Player::panelWidth.reset();
+            m_panelWidth = Settings::Player::panelWidth.get();
+        }
+        relayout();
+    });
+    m_columnGrip = new Divider(Qt::Horizontal, this);
+    connect(m_columnGrip, &Divider::dragged, this, [this](const QPoint &global) {
+        const int from = m_panel2->x(), room = m_panel->geometry().right() + 1 - from;
+        if (room > 0)
+            Settings::Player::panelSplit.set(qBound(0.3, double(mapFromGlobal(global).x() - from) / room, 0.7));
+        relayout();
+    });
+    connect(m_columnGrip, &Divider::reset, this, [this] {
+        Settings::Player::panelSplit.reset();
+        relayout();
+    });
+    m_infoGrip = new Divider(Qt::Vertical, this);
+    connect(m_infoGrip, &Divider::dragged, this, [this](const QPoint &global) {
+        Settings::Player::infoHeight.set(qMax(Metrics::px(84), height() - mapFromGlobal(global).y() + 12));
+        relayout();
+    });
+    connect(m_infoGrip, &Divider::reset, this, [this] {
+        Settings::Player::infoHeight.reset();
+        relayout();
+    });
+}
+
+/// At the end of each column's tabs: the panel shown there, into a window of its own.
+void WatchPage::buildPopButtons()
+{
+    for (QTabWidget *t : {m_panel, m_panel2}) {
+        auto *b = new QToolButton(t);
+        b->setObjectName(u"popOut"_s);
+        b->setAutoRaise(true);
+        b->setIcon(Glyphs::theme("window-new", "view-list-details"));
+        b->setToolTip(tr("Open this panel in its own window"));
+        b->setAccessibleName(b->toolTip());
+        t->setCornerWidget(b, Qt::TopRightCorner);
+        connect(b, &QToolButton::clicked, this, [this, t] { popOut(t->currentWidget()); });
+    }
+}
+
+PanelWindow *WatchPage::windowOf(const QWidget *panel) const
+{
+    for (const auto &w : m_windows)
+        if (w && w->panel() == panel)
+            return w;
+    return nullptr;
+}
+
+void WatchPage::popOut(QWidget *panel)
+{
+    if (!panel || panel == m_infoArea || poppedOut(panel))
+        return;
+    const struct
+    {
+        QWidget *page;
+        const char *key;
+        QString title;
+    } names[] = {{m_nextStack->parentWidget(), "next", tr("Next")}, {m_queue, "queue", tr("Queue")},
+                 {m_comments, "comments", tr("Comments")},         {m_chapterStack, "chapters", tr("Chapters")},
+                 {m_transcript, "transcript", tr("Transcript")},   {m_notes, "notes", tr("Notes")},
+                 {m_chat, "chat", tr("Chat")}};
+    for (const auto &n : names) {
+        if (n.page != panel)
+            continue;
+        for (QTabWidget *t : {m_panel, m_panel2})
+            if (const int i = t->indexOf(panel); i >= 0)
+                t->removeTab(i);
+        auto *w = new PanelWindow(panel, QString::fromLatin1(n.key), tr("%1 – GlassTube").arg(n.title), this);
+        connect(w, &PanelWindow::closed, this, [this, panel] { putBack(panel); });
+        m_windows << w;
+        w->show();
+        relayout();
+        return;
+    }
+}
+
+void WatchPage::putBack(QWidget *panel)
+{
+    PanelWindow *w = windowOf(panel);
+    if (!w)
+        return;
+    m_windows.removeAll(w);
+    w->giveBack(this);
+    m_wanted = panel;
+    relayout();
+}
+
 /// Labels when they fit, icons when they do not.
 void WatchPage::tabLabels()
 {
@@ -1236,7 +1344,7 @@ void WatchPage::tabLabels()
         for (const auto &t : all)
             if (w->indexOf(t.page) >= 0)
                 need += w->fontMetrics().horizontalAdvance(t.text) + Metrics::px(30);
-        const bool icons = need > w->width();
+        const bool icons = need > w->width() - (w->cornerWidget() ? w->cornerWidget()->sizeHint().width() : 0);
         for (const auto &t : all)
             if (const int i = w->indexOf(t.page); i >= 0) {
                 w->setTabText(i, icons ? QString() : t.text);
@@ -1284,6 +1392,9 @@ void WatchPage::arrangeTabs()
         right << m_transcript;
     if (m_notesOpen || Notes::self().count(video().id) > 0)
         right << m_notes;
+    const auto away = [this](QWidget *w) { return poppedOut(w); };
+    talk.removeIf(away);
+    right.removeIf(away);
     const auto fill = [this](QTabWidget *t, const QList<QWidget *> &want) {
         QWidget *current = t->currentWidget();
         bool changed = t->count() != want.size();
@@ -1319,6 +1430,8 @@ void WatchPage::arrangeTabs()
     };
     fill(m_panel2, m_two ? talk : QList<QWidget *>());
     fill(m_panel, right);
+    for (QTabWidget *t : {m_panel, m_panel2})
+        t->cornerWidget()->setVisible(t->count() > 0 && t->currentWidget() != m_infoArea);
     tabLabels();
     talkButtons();
 }
@@ -1337,11 +1450,21 @@ void WatchPage::talkButtons()
 
 bool WatchPage::commentsShown() const
 {
+    if (poppedOut(m_comments))
+        return true;
     return m_talkOpen && m_panelShown && (m_two ? m_panel2->currentWidget() == m_comments : m_panel->currentWidget() == m_comments);
 }
 
 void WatchPage::showComments(bool on)
 {
+    if (PanelWindow *w = windowOf(m_comments)) {
+        if (on) {
+            w->raise();
+            w->activateWindow();
+            return;
+        }
+        putBack(m_comments);
+    }
     m_talkOpen = on;
     Settings::Player::commentsOpen.set(on);
     if (on) {
@@ -1361,6 +1484,14 @@ void WatchPage::showComments(bool on)
 
 void WatchPage::showChat(bool on)
 {
+    if (PanelWindow *w = windowOf(m_chat)) {
+        if (on) {
+            w->raise();
+            w->activateWindow();
+            return;
+        }
+        putBack(m_chat);
+    }
     m_chatOpen = on;
     Settings::Player::chatOpen.set(on);
     if (on)
@@ -1401,6 +1532,8 @@ void WatchPage::relayout()
     m_infoArea->setVisible(!m_full || m_infoInPanel);
     m_panel->setVisible(!m_full);
     m_grip->setVisible(false);
+    m_columnGrip->setVisible(false);
+    m_infoGrip->setVisible(false);
     m_pullMax = 0;
     if (m_full) {
         m_split->hide();
@@ -1411,7 +1544,7 @@ void WatchPage::relayout()
     const bool stacked = W < Metrics::px(700) || (H > W * 1.15 && W < Metrics::px(1500)); // narrow, or tall
     if (stacked || !m_theater)
         m_split->hide();
-    const bool talk = m_talkOpen || (m_hasChat && m_chatOpen);
+    const bool talk = (m_talkOpen && !poppedOut(m_comments)) || (m_hasChat && m_chatOpen && !poppedOut(m_chat));
     const bool two = !stacked && W >= Metrics::px(1280) && m_panelShown && talk; // comments get a column of their own
     const bool tabInfo = stacked && W < Metrics::px(840); // the info becomes a tab
     arrangePanels(tabInfo, two || (stacked && !tabInfo && talk));
@@ -1455,7 +1588,11 @@ void WatchPage::layoutBeside(bool two)
 {
     const int W = width(), H = height(), m = W < Metrics::px(560) ? 8 : 12;
     const bool low = H < Metrics::px(430);
-    const bool panel = m_panelShown && !(m_theater && low); // nothing readable would fit below the video
+    if (!m_theater && Metrics::ultrawide(W, H)) {
+        layoutUltrawide(two);
+        return;
+    }
+    const bool panel = m_panelShown && m_panel->count() + m_panel2->count() > 0 && !(m_theater && low); // nothing readable would fit below the video
     int pw = panel ? panelWidthFor(two) : 0;
     int left = W - 2 * m - (panel ? pw + m : 0);
     if (!m_theater) { // whole 16:9 pixels, or hairline bars appear beside the picture
@@ -1469,10 +1606,56 @@ void WatchPage::layoutBeside(bool two)
     m_infoArea->setGeometry(m, infoTop, infoW, below ? below : qMax(0, H - infoTop - m));
     m_panel->setVisible(panel);
     m_panel2->setVisible(panel && two);
+    if (!m_theater && !low) {
+        m_infoGrip->setGeometry(m, infoTop - m + 4, left, m);
+        m_infoGrip->setVisible(true);
+        m_infoGrip->raise();
+    }
     if (!panel)
         return;
     const int top = m_theater ? infoTop : m, ph = below ? below : H - top - m;
     placePanels(W - pw - m, top, pw, ph, two);
+}
+
+int WatchPage::infoRoom() const
+{
+    const int chosen = Settings::Player::infoHeight.get();
+    return chosen > 0 ? qBound(Metrics::px(84), chosen, height() * 6 / 10) : Metrics::px(170);
+}
+
+/// Ultrawide: the video as tall as the page allows, its information exactly under it, and what that leaves to the
+/// side panels. What still remains is shared as margins, so nothing is stretched or left stranded.
+void WatchPage::layoutUltrawide(bool two)
+{
+    const int W = width(), H = height(), m = 12;
+    const bool panel = m_panelShown && m_panel->count() + m_panel2->count() > 0;
+    two = two && m_panel->count() > 0 && m_panel2->count() > 0;
+    int vw = videoHeight(W, infoRoom()) * 16 / 9;
+    const int chosen = Settings::Player::ultraPanelWidth.get();
+    int pw = 0;
+    if (panel) {
+        const int least = two ? 2 * Metrics::px(360) + m : Metrics::px(360);
+        const int most = two ? 2 * Metrics::px(700) + m : Metrics::px(640);
+        pw = chosen > 0 ? qBound(two ? 2 * Metrics::px(280) + m : Metrics::px(280), chosen, W - 3 * m - Metrics::px(640))
+                        : qBound(least, W - 3 * m - vw, most);
+    }
+    const int left = W - 2 * m - (panel ? pw + m : 0);
+    vw = qMin(vw, left);
+    vw -= vw % 16; // whole 16:9 pixels
+    const int vh = vw * 9 / 16;
+    // By itself the whole group is centred; once the divider has been dragged the panels stay at the edge.
+    const bool centred = !panel || chosen <= 0;
+    const int x = centred ? (W - vw - (panel ? m + pw : 0)) / 2 : m + (left - vw) / 2;
+    placeVideo({x, m, vw, vh}, 12);
+    const int infoTop = vh + 2 * m - 4;
+    m_infoArea->setGeometry(x, infoTop, vw, qMax(0, H - infoTop - m));
+    m_infoGrip->setGeometry(x, vh + m, vw, m);
+    m_infoGrip->setVisible(true);
+    m_infoGrip->raise();
+    m_panel->setVisible(panel);
+    m_panel2->setVisible(panel && m_panel2->count() > 0);
+    if (panel)
+        placePanels(centred ? x + vw + m : W - pw - m, m, pw, H - 2 * m, m_two);
 }
 
 /// Theater: the video across the window; the bar under it gives room to the panels when dragged. Returns where the info starts.
@@ -1502,7 +1685,7 @@ int WatchPage::placeTheaterVideo(bool low, int &below)
 int WatchPage::placeDefaultVideo(int left, bool low)
 {
     const int m = width() < Metrics::px(560) ? 8 : 12;
-    const int vh = videoHeight(left, low ? Metrics::px(84) : Metrics::px(170));
+    const int vh = videoHeight(left, low ? Metrics::px(84) : infoRoom());
     const int vw = qMin(left, qMax(Metrics::px(320), vh * 16 / 9));
     placeVideo({m + (left - vw) / 2, m, vw, vh}, 12);
     return vh + 2 * m - 4;
@@ -1512,12 +1695,17 @@ int WatchPage::placeDefaultVideo(int left, bool low)
 void WatchPage::placePanels(int x, int top, int width, int height, bool two)
 {
     const int m = this->width() < Metrics::px(560) ? 8 : 12;
-    if (two) {
-        const int half = (width - m) / 2;
-        m_panel2->setGeometry(x, top, half, height);
-        m_panel->setGeometry(x + half + m, top, width - half - m, height);
-    } else {
-        m_panel->setGeometry(x, top, width, height);
+    if (two && m_panel->count() > 0 && m_panel2->count() > 0) {
+        const int first = int((width - m) * qBound(0.3, Settings::Player::panelSplit.get(), 0.7));
+        m_panel2->setGeometry(x, top, first, height);
+        m_panel->setGeometry(x + first + m, top, width - first - m, height);
+        m_columnGrip->setGeometry(x + first, top, m, height);
+        m_columnGrip->setVisible(true);
+    } else { // one column with something in it takes the room
+        QTabWidget *only = m_panel->count() > 0 ? m_panel : m_panel2;
+        QTabWidget *other = only == m_panel ? m_panel2 : m_panel;
+        only->setGeometry(x, top, width, height);
+        other->hide();
     }
     m_grip->setVisible(true);
     m_grip->setGeometry(x - m, top, m, height);
@@ -1610,13 +1798,6 @@ bool WatchPage::eventFilter(QObject *o, QEvent *e)
         m_overlay->setGeometry(m_video->rect());
     } else if (o == m_channel && e->type() == QEvent::MouseButtonRelease && !video().channel.isEmpty()) {
         Q_EMIT openSection(video().channelId.isEmpty() ? u"Channel:"_s + video().channel : u"Channel:%1|%2"_s.arg(video().channelId, video().channel));
-    } else if (o == m_grip && e->type() == QEvent::MouseMove) {
-        auto *me = static_cast<QMouseEvent *>(e);
-        if (me->buttons() & Qt::LeftButton) {
-            m_panelWidth = qMax(Metrics::px(280), (width() - 18 - int(mapFromGlobal(me->globalPosition()).x())) / (m_two ? 2 : 1));
-            Settings::Player::panelWidth.set(m_panelWidth);
-            relayout();
-        }
     }
     return GlassPane::eventFilter(o, e);
 }

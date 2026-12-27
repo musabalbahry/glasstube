@@ -127,20 +127,36 @@ void VideoView::fit()
     if (m_layout != Compact) {
         const int avail = width() - (m_fit ? 1 : verticalScrollBar()->sizeHint().width() + 4);
         const int person = int(Metrics::px(132) * qBound(0.75, Metrics::cardScale(), 1.6));
-        const int columns = m_layout == People ? qMax(1, avail / person) : Metrics::columns(avail, m_layout == Portrait, Metrics::cardScale());
-        const int w = m_layout == People ? qMin(person, avail) : avail / columns; // people stay close together
+        const int columns = m_layout == People ? qMax(1, avail / person) : Metrics::columns(avail, m_layout == Portrait, Metrics::cardScale(),
+                                                                  Metrics::ultrawide(window()->width(), window()->height()));
+        const int w = m_layout == People ? qMin(person, avail) : (avail - 2) / columns; // a row that fits exactly wraps one early
         const QSize cell = m_layout == People ? QSize(w, w * 5 / 8 + fm.height() * 3 + 22)
             : m_layout == Grid                ? QSize(w, (w - 16) * 9 / 16 + fm.height() * 4 + 34)
                                               : QSize(w, (w - 16) * 16 / 9 + fm.height() * 3 + 30);
         if (gridSize() != cell)
             setGridSize(cell);
+    } else {
+        // Rows stretched across an ultrawide page are mostly empty: they stand side by side instead.
+        const bool across = !m_shelf && width() >= Metrics::px(1600) && Metrics::ultrawide(window()->width(), window()->height())
+            && model() && model()->rowCount();
+        QSize cell;
+        if (across) {
+            const int avail = width() - (m_fit ? 1 : verticalScrollBar()->sizeHint().width() + 4);
+            cell = QSize((avail - 2) / qMax(2, avail / Metrics::px(760)), sizeHintForRow(0));
+        }
+        if (isWrapping() != across || gridSize() != cell) {
+            setFlow(across ? LeftToRight : TopToBottom);
+            setWrapping(across);
+            setResizeMode(across ? Adjust : Fixed);
+            setGridSize(cell);
+        }
     }
     if (m_shelf) {
         setFixedHeight(gridSize().height() + 2);
     } else if (m_fit && model()) {
         const int n = model()->rowCount();
-        const int columns = m_layout == Compact ? 1 : qMax(1, (width() - 1) / qMax(1, gridSize().width()));
-        const int cell = m_layout == Compact ? (n ? sizeHintForRow(0) : 0) : gridSize().height();
+        const int columns = m_layout == Compact && !isWrapping() ? 1 : qMax(1, (width() - 1) / qMax(1, gridSize().width()));
+        const int cell = m_layout == Compact && !isWrapping() ? (n ? sizeHintForRow(0) : 0) : gridSize().height();
         const int h = (n + columns - 1) / columns * cell + 2;
         if (height() != h)
             setFixedHeight(h);

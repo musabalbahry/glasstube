@@ -2,15 +2,18 @@
 // SPDX-License-Identifier: MIT
 
 #pragma once
+#include "widgets/PanelWindow.h"
 #include "sample/Sample.h"
 #include "shorts/ShortCell.h"
 #include "theme/Spring.h"
 
+#include <QPointer>
 #include <QImage>
 #include <QPixmap>
 #include <QWidget>
 class ActionButton;
 class CommentsPanel;
+class Divider;
 class QLabel;
 class QPushButton;
 class QToolButton;
@@ -42,6 +45,10 @@ public:
     /// Wide windows: the Short at the left, comments and what comes next beside it.
     bool sideBySide() const;
     void step(int d);
+    /// The comments in a window of their own, and back beside the Short.
+    void popOutComments();
+    void putBackComments();
+    bool commentsPoppedOut() const { return m_window; }
     void togglePlay();
 
 Q_SIGNALS:
@@ -77,6 +84,7 @@ private:
     void placeSheet();
     void subscribe(bool on);
     void layoutAll();
+    void createArrows();
     void animate();
     void settle(int target);
     void fillCells();
@@ -103,6 +111,10 @@ private:
     QToolButton *m_channel;
     CommentsPanel *m_comments;
     QWidget *m_sheet;
+    QWidget *m_arrows = nullptr; // previous and next, for the mouse
+    class ActionButton *m_up = nullptr, *m_down = nullptr;
+    Divider *m_talkGrip = nullptr;
+    QPointer<PanelWindow> m_window;
     QWidget *m_gridBox;
     VideoView *m_grid;
     class VideoModel *m_gridModel;

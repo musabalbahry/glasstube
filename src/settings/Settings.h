@@ -73,6 +73,9 @@ inline const Setting<QString> codec {"player/codec", QStringLiteral("auto")};
 inline const Setting<bool> theater {"player/theater", false}; // the last watch page was in theater mode
 inline const Setting<double> theaterShare {"player/theaterShare", -1.0}; // in theater mode, how much room the panels below got; -1: not chosen
 inline const Setting<int> panelWidth {"player/panel", 400}; // width of the side panel beside the video
+inline const Setting<int> ultraPanelWidth {"player/ultraPanel", 0}; // ultrawide windows: width of the side panels; 0: what the video leaves
+inline const Setting<double> panelSplit {"player/panelSplit", 0.5}; // with two side panels, the share of the one next to the video
+inline const Setting<int> infoHeight {"player/infoHeight", 0}; // room kept below the video for its information; 0: the usual
 inline const Setting<bool> commentsOpen {"player/comments", false}; // the comments tab was open
 inline const Setting<bool> chatOpen {"player/chat", true}; // the live chat tab was open
 inline const Setting<bool> replayHeat {"player/heat", true}; // the "most replayed" line above the seek bar
@@ -146,6 +149,10 @@ inline const Setting<bool> restoreTabs {"look/restore", true}; // open the tabs 
 /// Per window width class ("mini", "compact", "medium", "wide", "ultra"): how the sidebar was left, as
 /// Shell::Side: 0 hidden, 1 icons, 2 full, 3 drawer.
 inline const SettingFamily<int> sidebar {"sidebar/", 0};
+/// Per page with a list beside its content: where the divider between them was dragged to.
+inline const SettingFamily<QByteArray> split {"split/", QByteArray()};
+/// Per popped-out panel ("comments", "transcript" ...): the size its window was left at.
+inline const SettingFamily<QSize> panelWindow {"panelWindow/", QSize()};
 }
 
 namespace Home
@@ -189,6 +196,7 @@ inline const Setting<bool> advance {"shorts/advance", false}; // go to the next 
 inline const Setting<bool> ahead {"shorts/ahead", true}; // load the first Shorts before they are opened
 inline const Setting<QString> source {"shorts/source", QString()}; // "subscriptions" or the recommended feed
 inline const Setting<bool> comments {"shorts/comments", true}; // comments beside the Short, where the window has room
+inline const Setting<int> commentsWidth {"shorts/commentsWidth", 0}; // their width, once dragged; 0: the usual
 }
 
 namespace Access

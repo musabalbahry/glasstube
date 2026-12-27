@@ -24,6 +24,8 @@
 #include "theme/Metrics.h"
 #include "theme/Motion.h"
 #include "transcripts/TranscriptMenu.h"
+#include "widgets/Divider.h"
+#include "widgets/PanelWindow.h"
 #include "widgets/ChipBar.h"
 #include "widgets/FlatButton.h"
 #include "widgets/SeeThrough.h"
@@ -89,6 +91,7 @@ ShortsView::ShortsView(QWidget *parent)
     createCells();
     createHeader();
     createActions();
+    createArrows();
     createCommentSheet();
     createTimers();
     createGrid();
@@ -177,6 +180,27 @@ void ShortsView::createActions()
     m_more = button(Glyphs::theme("overflow-menu", "view-more-symbolic"), tr("More"), [this] { menu(); });
 }
 
+/// Up and down at the top of the buttons, so a mouse can go through Shorts without the wheel.
+void ShortsView::createArrows()
+{
+    m_arrows = new QWidget(this);
+    auto *col = new QVBoxLayout(m_arrows);
+    col->setContentsMargins(0, 0, 0, 0);
+    col->setSpacing(6);
+    const auto arrow = [&](const char *icon, const QString &tip, int d) {
+        auto *b = new ActionButton(Glyphs::theme(icon), {}, ActionButton::Under);
+        b->setToolTip(tip);
+        b->setAccessibleName(tip);
+        b->setFocusPolicy(Qt::NoFocus);
+        connect(b, &QPushButton::clicked, this, [this, d] { step(d); });
+        col->addWidget(b, 0, Qt::AlignHCenter);
+        return b;
+    };
+    m_up = arrow("go-up", tr("Previous Short"), -1);
+    m_down = arrow("go-down", tr("Next Short"), 1);
+    m_arrows->hide();
+}
+
 /// Signed in, the account's subscription; signed out, the local profile's. Only to a channel that is known.
 void ShortsView::subscribe(bool on)
 {
@@ -203,13 +227,26 @@ void ShortsView::createCommentSheet()
     sc->setContentsMargins(8, 4, 4, 4);
     auto *close = flatButton("window-close-symbolic", {}, tr("Close comments"));
     connect(close, &QToolButton::clicked, this, [this] { showComments(false); });
+    auto *away = flatButton("window-new", {}, tr("Open comments in their own window"));
+    connect(away, &QToolButton::clicked, this, &ShortsView::popOutComments);
     auto *top = new QHBoxLayout;
     top->addStretch();
+    top->addWidget(away);
     top->addWidget(close);
     sc->addLayout(top);
     m_comments = new CommentsPanel;
     sc->addWidget(m_comments, 1);
     m_sheet->hide();
+    m_talkGrip = new Divider(Qt::Horizontal, this);
+    m_talkGrip->hide();
+    connect(m_talkGrip, &Divider::dragged, this, [this](const QPoint &global) {
+        Settings::Shorts::commentsWidth.set(qMax(Metrics::px(260), mapFromGlobal(global).x() - m_sheet->x()));
+        layoutAll();
+    });
+    connect(m_talkGrip, &Divider::reset, this, [this] {
+        Settings::Shorts::commentsWidth.reset();
+        layoutAll();
+    });
     connect(m_comments, &CommentsPanel::seek, this, [this](double s) {
         if (current())
             current()->surface()->seek(s);
@@ -404,6 +441,7 @@ void ShortsView::chooseSource(bool subscriptions)
         c->surface()->beginLoading();
     }
     m_actions->hide();
+    m_arrows->hide();
     loadFeed();
 }
 
@@ -546,6 +584,7 @@ void ShortsView::arrived()
             c->setActive(c->index() == m_at && isVisible());
     m_state->setVisible(m_items.isEmpty());
     m_actions->setVisible(!m_items.isEmpty());
+    m_arrows->setVisible(!m_items.isEmpty());
     if (!current())
         return;
     if (m_shownFor != current()->video().id) { // what the buttons and comments are about
@@ -665,7 +704,11 @@ void ShortsView::layoutAll()
             c->setVisible(shown);
     }
     // Where there is little height the less used ones are only in the menu.
-    int room = int(qMin(v.height(), double(height()))) - (narrow ? 70 : 0);
+    m_up->setEnabled(m_at > 0);
+    m_down->setEnabled(m_at + 1 < m_items.size());
+    m_arrows->layout()->activate();
+    const QSize arrows = m_arrows->sizeHint();
+    int room = int(qMin(v.height(), double(height()))) - (narrow ? 70 : 0) - arrows.height() - 8;
     QWidget *const order[] = {m_more, m_like, m_talk, m_channel, m_dislike, m_subscribe, m_save, m_share};
     for (QWidget *w : order) {
         const int h = w->sizeHint().expandedTo(w->minimumSize()).height() + 6;
@@ -678,10 +721,16 @@ void ShortsView::layoutAll()
     const int ax = narrow ? int(v.right()) - a.width() - 2 : int(v.right()) + 10;
     m_actions->setGeometry(qMin(ax, width() - a.width()), qMax(0, int(v.bottom()) - a.height() - (narrow ? 70 : 0)), a.width(), a.height());
     m_actions->raise();
+    const int middle = m_actions->x() + a.width() / 2;
+    m_arrows->setGeometry(qBound(0, middle - arrows.width() / 2, width() - arrows.width()), qMax(0, int(v.top()) + (narrow ? 8 : 0)),
+                          arrows.width(), arrows.height());
+    m_arrows->raise();
     if (sideBySide())
         placeColumns(QRectF(m_actions->geometry()).united(v));
     else
         placeSheet();
+    if (!sideBySide())
+        m_talkGrip->hide();
     const QSize chips = m_sources->sizeHint().expandedTo({Metrics::px(210), 0});
     if (sideBySide() && m_gridBox->isVisible() && m_isFeed) { // above what comes next, since the Short is at the left
         const QRect g = m_gridBox->geometry();
@@ -702,7 +751,10 @@ void ShortsView::placeColumns(const QRectF &shortAndButtons)
 {
     const int left = int(shortAndButtons.right()) + Metrics::px(16);
     const int room = width() - left;
-    const int comments = int(m_panel.value * qMin(double(Metrics::px(440)), room * 0.5));
+    const bool ultra = Metrics::ultrawide(window()->width(), window()->height());
+    const int chosen = Settings::Shorts::commentsWidth.get();
+    const double wide = chosen > 0 ? qMin(double(chosen), room - double(Metrics::px(200))) : qMin(double(Metrics::px(ultra ? 640 : 440)), room * 0.5);
+    const int comments = int(m_panel.value * qMax(0.0, wide));
     m_sheet->setVisible(comments > 4);
     if (comments > 4) {
         m_sheet->setGeometry(left, 0, comments, height());
@@ -714,6 +766,9 @@ void ShortsView::placeColumns(const QRectF &shortAndButtons)
     m_gridBox->setVisible(showGrid);
     if (showGrid)
         m_gridBox->setGeometry(left + comments, 0, grid, height());
+    m_talkGrip->setVisible(comments > 4 && showGrid);
+    m_talkGrip->setGeometry(left + comments - 4, 0, 8, height());
+    m_talkGrip->raise();
     if (appearing)
         QTimer::singleShot(0, this, [this] { followInGrid(); });
 }
@@ -783,8 +838,37 @@ void ShortsView::step(int d)
     settle(to);
 }
 
+void ShortsView::popOutComments()
+{
+    if (m_window)
+        return;
+    showComments(false, false);
+    m_window = new PanelWindow(m_comments, u"shortsComments"_s, tr("%1 – GlassTube").arg(tr("Comments")), this);
+    connect(m_window, &PanelWindow::closed, this, &ShortsView::putBackComments);
+    m_window->show();
+    details();
+}
+
+void ShortsView::putBackComments()
+{
+    if (!m_window)
+        return;
+    m_window->giveBack(m_sheet);
+    m_window = nullptr;
+    m_sheet->layout()->addWidget(m_comments);
+    m_comments->show();
+    showComments(true, false);
+}
+
 void ShortsView::showComments(bool on, bool remember)
 {
+    if (m_window) {
+        if (on) {
+            m_window->raise();
+            m_window->activateWindow();
+        }
+        return;
+    }
     if (remember)
         Settings::Shorts::comments.set(on);
     m_commentsOpen = on;

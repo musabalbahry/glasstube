@@ -22,7 +22,12 @@ Class classify(int width, Class was);
 const char *name(Class c);
 
 /// Cards: as many columns as fit comfortably, at the person's own scale.
-int columns(int width, bool portrait, double scale);
+int columns(int width, bool portrait, double scale, bool ultra = false);
+/// A window so much wider than it is tall (21:9 and beyond) that it gets a layout of its own.
+inline bool ultrawide(int width, int height)
+{
+    return width >= px(2200) && width >= 2 * height && height >= px(700); // low windows are another matter
+}
 double cardScale();
 void setCardScale(double s);
 }

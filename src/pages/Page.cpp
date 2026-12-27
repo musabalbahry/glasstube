@@ -19,6 +19,7 @@
 #include "pages/sample/ChannelView.h"
 #include "pages/youtube/ChannelFeed.h"
 #include "pages/youtube/FeedView.h"
+#include "settings/Settings.h"
 #include "shorts/ShortsView.h"
 #include "theme/Metrics.h"
 #include "transcripts/TranscriptMenu.h"
@@ -115,6 +116,10 @@ void Page::addHeader(QWidget *w)
 void Page::adaptSplit(QSplitter *s, int small)
 {
     m_splits << qMakePair(s, small);
+    const auto kept = Settings::Look::split[QString::fromLatin1(metaObject()->className())]; // where it was dragged to
+    if (const QByteArray state = kept.get(); !state.isEmpty())
+        s->restoreState(state);
+    connect(s, &QSplitter::splitterMoved, this, [s, kept] { kept.set(s->saveState()); });
 }
 
 void Page::resizeEvent(QResizeEvent *e)

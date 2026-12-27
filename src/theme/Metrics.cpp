@@ -40,9 +40,10 @@ const char *Metrics::name(Class c)
     return n[c];
 }
 
-int Metrics::columns(int width, bool portrait, double scale)
+int Metrics::columns(int width, bool portrait, double scale, bool ultra)
 {
-    const double target = (portrait ? qBound(132.0, 120 + width / 22.0, 220.0) : qBound(225.0, 212 + width / 24.0, 310.0)) * unit() * scale;
+    const double usual = portrait ? qBound(132.0, 120 + width / 22.0, 220.0) : qBound(225.0, 212 + width / 24.0, 310.0);
+    const double target = (ultra ? (portrait ? 270.0 : 420.0) : usual) * unit() * scale; // far from the screen: fewer, larger
     return qMax(1, int(std::floor(width / target + 0.25)));
 }
 

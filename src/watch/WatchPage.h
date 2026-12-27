@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #pragma once
+#include "widgets/PanelWindow.h"
 #include "theme/Glass.h"
 #include "theme/GlassPane.h"
 #include "theme/Spring.h"
@@ -13,6 +14,7 @@
 
 class ChatPanel;
 class ChipBar;
+class Divider;
 class CommentsPanel;
 class PipWindow;
 class RichText;
@@ -81,6 +83,10 @@ public:
     /// How much of that room is given, 0 to 1.
     double pulled() const { return m_pullMax > 0 ? m_pull.value / m_pullMax : 0; }
     void setFullscreen(bool on);
+    /// Moves a side panel (the widget of one of the tabs) into a window of its own, and back.
+    void popOut(QWidget *panel);
+    void putBack(QWidget *panel);
+    bool poppedOut(const QWidget *panel) const { return windowOf(panel); }
     bool pip() const { return bool(m_pip); }
     bool outside() const { return pip(); }
     bool leftBehind() const { return m_leftBehind; } // it floats because its page was left
@@ -140,6 +146,12 @@ private:
     int videoHeight(int width, int keep) const;
     void layoutStacked(bool talk, bool tabInfo);
     void layoutBeside(bool two);
+    void layoutUltrawide(bool two);
+    void buildDividers();
+    void buildPopButtons();
+    PanelWindow *windowOf(const QWidget *panel) const;
+    /// Height kept below the video for the title, buttons and description.
+    int infoRoom() const;
     int panelWidthFor(bool two) const;
     int placeTheaterVideo(bool low, int &below);
     int placeDefaultVideo(int left, bool low);
@@ -180,7 +192,9 @@ private:
     QRect m_place;
     bool m_panelShown = true, m_infoInPanel = false, m_two = false;
     QWidget *m_infoBox = nullptr;
-    QWidget *m_grip, *m_split;
+    Divider *m_grip, *m_columnGrip, *m_infoGrip; // panels | video, panel | panel, video | info
+    QWidget *m_split;
+    QList<QPointer<PanelWindow>> m_windows;
     Spring m_pull {0, 210, 28};
     double m_pullMax = 0, m_pullShare = -1; // less than 0: not chosen yet
     QPoint m_splitFrom;

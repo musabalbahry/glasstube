@@ -79,6 +79,12 @@ closes it. Choosing a video in a playlist folder makes the playlist the queue.
 `WatchPage` (`src/watch/`) is the video and its information on the left, and a tabbed panel on the right: Next,
 Chapters, Transcript, Notes, Queue, and Comments or live chat. In a narrow window the panel moves below.
 
+- **Ultrawide** windows (2200 px or more, and at least twice as wide as tall) are laid out from the video's height:
+  the video as tall as the page allows, its information exactly under it, the panels in what is left. Cards are
+  larger there, and list rows stand side by side.
+- The edges between the video, its information and the panels can be **dragged**; a double click resets them.
+- The button beside the panel tabs opens the shown panel **in a window of its own** (`PanelWindow`, which holds the
+  panel itself). Closing that window puts it back.
 - **Theater** widens the video over both columns, and the panels share the room below it
   (`player/theaterShare`); **full screen** leaves only the video.
 - The video surface is **never reparented** within the window when the layout changes, so playback never stops
@@ -93,6 +99,9 @@ The Shorts page (`src/shorts/`) is a player of its own, not a list. `ShortsView`
 next one peeking in; everything moves on springs, and the comments slide in beside the Short when the window has
 room (`shorts/comments`). The whole list can also be shown as a grid of cards, the one playing marked, so a
 click goes straight to any Short instead of scrolling through each.
+
+Two arrows above the buttons go to the previous and next Short. Where the grid shows, the edge between it and the
+comments can be dragged, and the comments can be opened in a window of their own.
 
 `ShortsPool` keeps Shorts ready before they are asked for: from your subscriptions or the recommended feed
 (`shorts/source`), with the first seconds of the first few already fetched (`shorts/ahead`). Each Short is a

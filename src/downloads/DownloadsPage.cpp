@@ -59,6 +59,7 @@
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QUrl>
+#include <QGridLayout>
 #include <QVBoxLayout>
 
 using namespace Qt::StringLiterals;
@@ -202,25 +203,33 @@ void DownloadsPage::fill()
     else if (m_sort->currentIndex() == 2)
         std::stable_sort(list.begin(), list.end(), [](Download *a, Download *b) { return a->total() > b->total(); });
     auto *box = new QWidget;
-    auto *col = new QVBoxLayout(box);
+    auto *col = new QGridLayout(box);
     col->setContentsMargins(0, 0, 6, 8);
     col->setSpacing(2);
+    m_columns = columns();
+    for (int i = 0; i < m_columns; ++i)
+        col->setColumnStretch(i, 1);
+    int row = 0, at = 0; // where the next one goes
     const QString names[] = {tr("In progress"), tr("Failed"), tr("Finished")};
     for (int pass = 0; pass < 3; ++pass) {
         bool first = true;
+        if (at) // each group starts its own row
+            ++row, at = 0;
         for (Download *d : std::as_const(list)) {
             if ((busy(d) ? 0 : d->state() == Download::Failed ? 1 : 2) != pass)
                 continue;
             if (first && chip == tr("All")) {
                 auto *h = heading(names[pass], 1.1);
                 h->setContentsMargins(4, col->count() ? 10 : 2, 0, 0);
-                col->addWidget(h);
+                col->addWidget(h, row++, 0, 1, m_columns);
             }
             first = false;
-            col->addWidget(new DownloadRow(d, this));
+            col->addWidget(new DownloadRow(d, this), row, at);
+            if (++at == m_columns)
+                ++row, at = 0;
         }
     }
-    col->addStretch();
+    col->setRowStretch(row + 1, 1);
     m_area->setWidget(box);
     box->setAutoFillBackground(false);
     if (all == 0)
@@ -229,6 +238,18 @@ void DownloadsPage::fill()
         m_empty->set(u"search"_s, tr("Nothing here"), tr("No download matches."));
     m_stack->setCurrentIndex(list.isEmpty());
     totals();
+}
+
+int DownloadsPage::columns() const
+{
+    return Metrics::ultrawide(window()->width(), window()->height()) ? qMax(1, width() / Metrics::px(900)) : 1;
+}
+
+void DownloadsPage::resizeEvent(QResizeEvent *e)
+{
+    Page::resizeEvent(e);
+    if (columns() != m_columns)
+        fill();
 }
 
 void DownloadsPage::totals()

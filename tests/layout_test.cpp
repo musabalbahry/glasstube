@@ -9,11 +9,16 @@
 #include "media/VideoSurface.h"
 #include "player/OverlayButton.h"
 #include "player/PlayerOverlay.h"
+#include "sample/Sample.h"
+#include "settings/Settings.h"
+#include "shorts/ShortsView.h"
 #include "theme/FrameClock.h"
 #include "theme/Glass.h"
 #include "theme/Spring.h"
 #include "watch/WatchPage.h"
+#include "widgets/Divider.h"
 #include "widgets/FlowLayout.h"
+#include "widgets/RichText.h"
 #include "youtube/Engine.h"
 
 #include <QAbstractButton>
@@ -23,6 +28,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QScrollBar>
+#include <QTabWidget>
 #include <QTabBar>
 #include <QTest>
 #include <QToolBar>
@@ -109,6 +115,17 @@ class LayoutTest : public QObject
     }
     bool m_drawer = false;
     QStringList m_bad;
+    /// Every page at the wide sizes, for looking at.
+    void shoot(int W, int H, const QString &what)
+    {
+        const bool wide = (W == 3440 && H == 1370) || (W == 2560 && H == 1080) || (W == 1920 && H == 900);
+        if (shots.isEmpty() || !wide)
+            return;
+        QTest::qWait(700); // pictures and springs
+        QString name = what;
+        name.replace(u':', u'-').replace(u' ', u'-');
+        w->grab().save(shots + u"/%1x%2_%3.png"_s.arg(W).arg(H).arg(name));
+    }
     void check(const QString &what, QWidget *top)
     {
         const auto p = problems(top);
@@ -142,6 +159,8 @@ private Q_SLOTS:
         for (int width : {360, 480, 640, 840, 960, 1200, 1366, 1600, 1920, 2560, 3440})
             for (int height : {300, 420, 600, 900, 1440})
                 QTest::addRow("%dx%d", width, height) << width << height;
+        QTest::addRow("ultrawide") << 3440 << 1370;
+        QTest::addRow("ultrawide-small") << 2560 << 1080;
         QTest::addRow("portrait") << 1080 << 1920;
         QTest::addRow("square") << 1000 << 1000;
     }
@@ -156,9 +175,13 @@ private Q_SLOTS:
         for (const char *s : {"Home", "Subscriptions", "Shorts", "Transcripts", "Comments", "Explore", "Channels", "Playlists",
                               "Playlist:Workshop ideas", "History", "Queue", "Downloads", "Search:lathe", "Channel:Field Notes"}) {
             w->page()->goSection(QString::fromLatin1(s));
-            QTest::qWait(W == 360 || W == 1920 ? 60 : 25);
+            QTest::qWait(qstrcmp(s, "Shorts") == 0 ? 900 : W == 360 || W == 1920 ? 60 : 25);
             check(QString::fromLatin1(s), w);
+            shoot(W, H, QString::fromLatin1(s));
         }
+        w->page()->goSection(u"Settings"_s);
+        QTest::qWait(150);
+        shoot(W, H, u"Settings"_s);
         w->openVideo(Sample::section(u"Home"_s)[0], false);
         QTest::qWait(120);
         w->watch()->overlay()->wake();
@@ -175,6 +198,7 @@ private Q_SLOTS:
             QTest::qWait(25);
             if (!cramped)
                 check(talk ? u"comments open"_s : u"comments closed"_s, w);
+            shoot(W, H, talk ? u"watch-comments"_s : u"watch"_s);
         }
         // the whole picture with its controls is always visible
         const QRect v(w->watch()->surface()->mapTo(w, QPoint()), w->watch()->surface()->size());
@@ -193,11 +217,107 @@ private Q_SLOTS:
             QTest::qWait(60);
         }
         check(u"theater"_s, w);
+        shoot(W, H, u"theater"_s);
         w->toggleTheater();
         w->page()->back();
         m_bad.removeDuplicates();
         if (!m_bad.isEmpty())
             QFAIL(qPrintable(u"%1 problems\n"_s.arg(m_bad.size()) + m_bad.mid(0, 8).join('\n'_L1)));
+    }
+    // Ultrawide: the information sits exactly under the video, and the panels take what it leaves.
+    void ultrawideWatch()
+    {
+        w->resize(3440, 1370);
+        QTRY_COMPARE(w->size(), QSize(3440, 1370));
+        w->openVideo(Sample::section(u"Home"_s)[0], false);
+        auto *p = w->watch();
+        p->surface()->setPaused(true);
+        p->showComments(true);
+        QTest::qWait(600);
+        const QRect video = p->surface()->geometry();
+        QWidget *info = p->description()->parentWidget();
+        while (info && !qobject_cast<QAbstractScrollArea *>(info))
+            info = info->parentWidget();
+        QVERIFY(info);
+        QCOMPARE(info->x(), video.x());
+        QCOMPARE(info->width(), video.width());
+        QVERIFY(video.height() > p->height() * 7 / 10);
+        QVERIFY(p->panel()->width() > 500);
+        w->page()->back();
+    }
+    // Dragging the edge of the panels changes their width; a double click gives the usual one back.
+    void dividers()
+    {
+        w->resize(3440, 1370);
+        QTRY_COMPARE(w->size(), QSize(3440, 1370));
+        w->openVideo(Sample::section(u"Home"_s)[0], false);
+        auto *p = w->watch();
+        p->surface()->setPaused(true);
+        p->showComments(true);
+        QTest::qWait(600);
+        const int usual = p->surface()->width();
+        const int right = p->panel()->geometry().right();
+        Divider *edge = nullptr;
+        for (auto *d : p->findChildren<Divider *>())
+            if (d->isVisible() && d->x() < p->panel()->x() && d->geometry().left() >= p->surface()->geometry().right())
+                if (!edge || d->x() < edge->x())
+                    edge = d;
+        QVERIFY(edge);
+        Q_EMIT edge->dragged(p->mapToGlobal(QPoint(right - 1700, 400)));
+        QTest::qWait(100);
+        QVERIFY(p->surface()->width() < usual);
+        Q_EMIT edge->reset();
+        QTest::qWait(100);
+        QCOMPARE(p->surface()->width(), usual);
+        w->page()->back();
+    }
+    // A panel goes to a window of its own and comes back, also when its tab is closed meanwhile.
+    void popOutPanels()
+    {
+        w->resize(1600, 900);
+        w->openVideo(Sample::section(u"Home"_s)[0], false);
+        auto *p = w->watch();
+        p->surface()->setPaused(true);
+        p->showComments(true);
+        QTest::qWait(300);
+        QWidget *comments = reinterpret_cast<QWidget *>(p->comments());
+        p->popOut(comments);
+        QVERIFY(p->poppedOut(comments));
+        QVERIFY(comments->window() != w);
+        QVERIFY(comments->isVisible());
+        QVERIFY(p->commentsShown());
+        QTest::qWait(200);
+        m_bad.clear();
+        check(u"popped out"_s, w);
+        QVERIFY2(m_bad.isEmpty(), qPrintable(m_bad.join('\n'_L1)));
+        comments->window()->close();
+        QVERIFY(!p->poppedOut(comments));
+        QCOMPARE(comments->window(), w);
+        p->popOut(comments);
+        p->showComments(false);
+        QVERIFY(!p->poppedOut(comments));
+        w->page()->back();
+    }
+    void shortsArrows()
+    {
+        w->resize(1600, 900);
+        w->page()->goSection(u"Shorts"_s);
+        QTest::qWait(600);
+        auto *s = w->page()->currentWidget()->findChild<ShortsView *>();
+        QVERIFY(s);
+        QAbstractButton *up = nullptr, *down = nullptr;
+        for (auto *b : s->findChildren<QAbstractButton *>()) {
+            if (b->toolTip() == u"Previous Short"_s)
+                up = b;
+            if (b->toolTip() == u"Next Short"_s)
+                down = b;
+        }
+        QVERIFY(up && down && up->isVisible() && down->isVisible());
+        QVERIFY(!up->isEnabled());
+        down->click();
+        QTRY_VERIFY(up->isEnabled());
+        up->click();
+        QTRY_VERIFY(!up->isEnabled());
     }
     void sidebar()
     {
